@@ -40,6 +40,7 @@ from collections.abc import Callable
 import agreements
 import applog
 import reconcile
+import shell_open
 import threading
 
 TEMP_SUFFIX = ".docx.tmp"
@@ -148,18 +149,11 @@ class StartupFlowQt:
     def _documents_dir_noninteractive(self) -> str:
         """Папка документов без диалогов (фоновая задача, Tk-паритет).
 
-        Выбранная папка при недоступности не подменяется молча: raising
-        ветка — та же, что у импорта; сбой гасится на уровне задач.
+        Общее GUI-free ядро shell_open.documents_dir_background
+        (объединение копий после M8): выбранная папка при недоступности
+        не подменяется молча — сырой OSError, сбой гасится на уровне задач.
         """
-        custom = str((self.app.settings.get("documents_dir") or "")).strip()
-        if custom:
-            os.makedirs(custom, exist_ok=True)
-            return custom
-        import shell_open
-
-        base = os.path.join(shell_open.documents_known_folder(), "EW.DocHub")
-        os.makedirs(base, exist_ok=True)
-        return base
+        return shell_open.documents_dir_background(self.app.settings)
 
     def _cleanup_temp_documents(self) -> int:
         """Удаляет *.docx.tmp после аварийного завершения записи (чистый диск)."""

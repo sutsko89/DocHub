@@ -56,6 +56,7 @@ import applog
 import qt_theme
 import reconcile
 import registry_core as rcore
+import shell_open
 import storage
 from document_builder import F, digits_only
 from services import safe_filename
@@ -1256,16 +1257,13 @@ class RegistryPageController:
         self._update_banners()
 
     def _documents_dir_for_scan(self) -> str:
-        """Папка документов без диалогов (ручная сверка и тесты)."""
-        custom = str((self.app.settings.get("documents_dir") or "")).strip()
-        if custom:
-            os.makedirs(custom, exist_ok=True)
-            return custom
-        import shell_open
+        """Папка документов без диалогов (ручная сверка и тесты).
 
-        base = os.path.join(shell_open.documents_known_folder(), "EW.DocHub")
-        os.makedirs(base, exist_ok=True)
-        return base
+        Общее GUI-free ядро shell_open.documents_dir_background
+        (объединение копий после M8): сырой OSError без обёрток — сбой
+        гасит на своём уровне сверка/задача.
+        """
+        return shell_open.documents_dir_background(self.app.settings)
 
     def open_reconcile_dialog(self) -> None:
         """Диалог разбора файлов вне реестра: восстановить или убрать в _trash."""

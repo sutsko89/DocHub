@@ -319,17 +319,13 @@ class SettingsPageController:
     def _documents_dir(self) -> str:
         """Текущая папка документов (настройка либо «Документы/EW.DocHub»).
 
-        Non-interactive ветка: страница показывает путь честно, но не
-        создаёт недоступные папки молча — выбор доступной папки
-        выполняет choose_documents_dir.
+        Общее GUI-free ядро shell_open.documents_dir_stated (объединение
+        копий после M8): страница показывает путь честно, но не создаёт
+        недоступные папки молча — выбор доступной папки выполняет
+        choose_documents_dir.
         """
-        custom = str((self.app.settings.get("documents_dir") or "")).strip()
-        if custom:
-            return custom
         try:
-            return os.path.join(
-                shell_open.documents_known_folder(), "EW.DocHub",
-            )
+            return shell_open.documents_dir_stated(self.app.settings)
         except Exception:  # noqa: BLE001 — показ пути не должен ронять страницу
             return "—"
 

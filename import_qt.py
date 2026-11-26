@@ -51,6 +51,7 @@ from PySide6.QtWidgets import (
 import applog
 import document_importer as importer
 import services
+import shell_open
 import storage
 from document_builder import F
 
@@ -282,30 +283,13 @@ class ImportFlowQt:
     def documents_dir_for_import(self) -> str:
         """Папка документов для фонового импорта: без диалогов.
 
-        Импорт выполняется в отдельном потоке, где нельзя показывать
-        окна. Если выбранная пользователем папка недоступна,
-        возвращается ошибка — она попадёт в отчёт импорта, а не
-        приведёт к молчаливой подмене пути (Tk documents_dir_for_import).
+        Общее GUI-free ядро shell_open.documents_dir_for_import
+        (объединение копий после M8): импорт выполняется в отдельном
+        потоке, где нельзя показывать окна. Выбранная папка при недоступности
+        возвращает ошибку — она попадёт в отчёт импорта, а не приведёт
+        к молчаливой подмене пути (Tk documents_dir_for_import).
         """
-        custom = str((self.app.settings.get("documents_dir") or "")).strip()
-        if custom:
-            try:
-                os.makedirs(custom, exist_ok=True)
-                return custom
-            except OSError as exc:
-                raise OSError(
-                    "Папка документов недоступна:\n"
-                    f"{custom}\n{exc}\n\n"
-                    "Выберите другую папку в «Настройках» и повторите импорт."
-                ) from exc
-        import shell_open
-
-        base = os.path.join(shell_open.documents_known_folder(), "EW.DocHub")
-        try:
-            os.makedirs(base, exist_ok=True)
-        except OSError:
-            pass
-        return base
+        return shell_open.documents_dir_for_import(self.app.settings)
 
     # ------------------------------------------------------------------ #
     #  Окно прогресса

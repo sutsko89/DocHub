@@ -47,29 +47,13 @@ from services import safe_filename
 def documents_dir(app) -> str:
     """Папка документов: настройка либо «Документы/EW.DocHub» (п. 2.8).
 
-    Non-interactive ветка — та же, что у страницы «Спецификация» (M3);
-    интерактивный выбор папки — вместе со страницей «Настройки» (M6).
+    Общее GUI-free ядро shell_open.documents_dir_for_save (объединение
+    копий после M8): недоступная папка честно отклоняет сохранение с
+    текстом для диалога (решение M3 — отличие от Tk-фолбэка). Отсюда же
+    работает спецификация и страница документов (document_page_qt);
+    интерактивный выбор папки — страница «Настройки» (M6).
     """
-    custom = str((app.settings.get("documents_dir") or "")).strip()
-    if custom:
-        try:
-            os.makedirs(custom, exist_ok=True)
-            return custom
-        except OSError as exc:
-            raise OSError(
-                "Папка документов недоступна:\n"
-                f"{custom}\n{exc}\n\n"
-                "Выберите другую папку в «Настройках»."
-            ) from exc
-    base = os.path.join(shell_open.documents_known_folder(), "EW.DocHub")
-    try:
-        os.makedirs(base, exist_ok=True)
-    except OSError as exc:
-        raise OSError(
-            "Папка документов по умолчанию недоступна:\n"
-            f"{base}\n{exc}\n\nПроверьте права доступа."
-        ) from exc
-    return base
+    return shell_open.documents_dir_for_save(app.settings)
 
 
 def party_documents_dir(app, party_rec: dict | None) -> str:

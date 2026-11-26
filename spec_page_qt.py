@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 
 import app_common
 import counterparty_page_qt
+import lifecycle_qt
 import services
 import shell_open
 import storage
@@ -56,7 +57,6 @@ from document_builder import (
     prices_valid_until_default, spec_total,
     unfilled_placeholders,
 )
-from services import safe_filename
 
 from spec_table_qt import SpecTableQt
 
@@ -722,71 +722,22 @@ class SpecPageController:
     def documents_dir(self) -> str:
         """Папка документов: настройка «documents_dir» либо «Документы/EW.DocHub».
 
-        Non-interactive ветка settings_controller.documents_dir (п. 2.8):
-        выбранная папка, иначе видимая папка «Документы» (shell_open).
-        Интерактивные диалоги выбора — вместе со страницей «Настройки»
-        (M6); сейчас недоступная папка честно отклоняет сохранение.
+        Общее GUI-free ядро shell_open.documents_dir_for_save (объединение
+        копий после M8; до объединения — собственная копия ветки M3):
+        недоступная папка честно отклоняет сохранение. Интерактивные
+        диалоги выбора — страница «Настройки» (M6).
         """
-        custom = str((self.app.settings.get("documents_dir") or "")).strip()
-        if custom:
-            try:
-                os.makedirs(custom, exist_ok=True)
-                return custom
-            except OSError as exc:
-                raise OSError(
-                    "Папка документов недоступна:\n"
-                    f"{custom}\n{exc}\n\n"
-                    "Выберите другую папку в «Настройках»."
-                ) from exc
-        base = os.path.join(shell_open.documents_known_folder(), "EW.DocHub")
-        try:
-            os.makedirs(base, exist_ok=True)
-        except OSError as exc:
-            raise OSError(
-                "Папка документов по умолчанию недоступна:\n"
-                f"{base}\n{exc}\n\nПроверьте права доступа."
-            ) from exc
-        return base
+        return shell_open.documents_dir_for_save(self.app.settings)
 
     def party_documents_dir(self, party_rec: dict | None) -> str:
         """Индивидуальная папка контрагента внутри общей папки (п. 9.2).
 
-        Имя папки санитизируется, итоговый путь проверяется на выход за
-        пределы папки документов (п. 2.7, services.is_inside_directory).
+        Делегат общей обвязки lifecycle_qt.party_documents_dir — тот же
+        маршрут, что у страницы документов (document_page_qt; объединение
+        копий после M8). Имя папки санитизируется, итоговый путь
+        проверяется на выход за пределы папки документов (п. 2.7).
         """
-        base = self.documents_dir()
-        if party_rec is None:
-            return base
-        folder = safe_filename(storage.display_name(party_rec), "Контрагент")
-        path = os.path.normpath(os.path.join(base, folder))
-        if (
-            not services.is_inside_directory(base, path)
-            or os.path.normcase(path) == os.path.normcase(os.path.normpath(base))
-        ):
-            self.log.error(
-                "Имя папки контрагента выходит за пределы папки документов",
-            )
-            self.app.alert(
-                self.app.window, "Недопустимое имя папки",
-                "Имя контрагента не может быть использовано как папка. "
-                "Документ будет сохранён в общую папку документов.",
-                "warning",
-            )
-            return base
-        try:
-            os.makedirs(path, exist_ok=True)
-        except OSError as exc:
-            self.log.warning(
-                "Не удалось создать папку контрагента: %s", type(exc).__name__,
-            )
-            self.app.alert(
-                self.app.window, "Не удалось создать папку контрагента",
-                f"{path}\n\n{exc}\n\n"
-                "Документ будет сохранён в общую папку документов.",
-                "warning",
-            )
-            return base
-        return path
+        return lifecycle_qt.party_documents_dir(self.app, party_rec)
 
     # ------------------------------------------------------------------ #
     #  Сохранение (п. 4.1, 9.2)

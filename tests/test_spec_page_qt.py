@@ -47,6 +47,7 @@ import spec_table_core
 import storage
 from document_builder import F, docx_to_text
 from render_helpers import OOO_FIELDS, SPEC_ITEMS, document_signature
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import QLabel
 
@@ -85,7 +86,14 @@ def stub_dialogs(monkeypatch):
 
 @pytest.fixture()
 def controller(qapp, appdata, stub_dialogs):
-    """Каркас с живой страницей спецификации; таймеры останавливаются после."""
+    """Каркас с живой страницей спецификации; таймеры и окно убираются после.
+
+    Flush DeferredDelete — те же две строки, что в фикстуре M4/M5
+    (наблюдение M4): обычный processEvents не сбрасывает отложенные
+    удаления Qt; окно закрывается и удаляется явно, иначе время setup
+    растёт линейно по файлу. Диалоги подменены фикстурой stub_dialogs —
+    closeEvent с несохранёнными данными не блокирует прогон.
+    """
     ctrl = main_qt.AppController(qapp)
     ctrl.window.show()
     qapp.processEvents()
@@ -93,6 +101,10 @@ def controller(qapp, appdata, stub_dialogs):
     ctrl._stop_timers()
     if ctrl.spec_flow.preview_timer is not None:
         ctrl.spec_flow.preview_timer.stop()
+    ctrl.window.close()
+    ctrl.window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
 
 
 @pytest.fixture()

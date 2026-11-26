@@ -103,6 +103,18 @@ NAV_PAGES = (
 TOAST_TIMEOUT_MS = 9000  # как в Tk-версии (main._notify)
 STORE_WARNING_DELAY_MS = 300  # алерт после построения окна, как в Tk
 
+# Кнопка футера: подпись зависит от открытой страницы (Tk _update_footer);
+# U14 — суффикс горячей клавиши на самой кнопке. На «Реестре» и «Настройках»
+# кнопка скрыта, как в Tk (pack_forget). Команда — общий диспетчер
+# save_current_page: тот же маршрут, что и Ctrl+S (сама карта «страница →
+# метод» в Tk и в Qt живёт в save_current_page — один источник).
+FOOTER_SAVE_LABELS = {
+    "counterparty": "Сохранить контрагента",
+    "contract": "Сохранить договор",
+    "additional": "Сохранить доп. соглашение",
+    "spec": "Сохранить спецификацию",
+}
+
 
 class MainWindow(QMainWindow):
     """Главное окно со стандартной рамкой; closeEvent передаётся каркасу.
@@ -274,6 +286,13 @@ class AppController:
         self.status_label = QLabel(footer)
         self.status_label.setObjectName("statusLabel")
         footer_layout.addWidget(self.status_label, 1)
+        # Футерная кнопка сохранения — хвост M3 (Tk _update_footer):
+        # на страницах документов видна, подпись переключается по странице.
+        self.save_button = QPushButton(footer)
+        self.save_button.setProperty("variant", "primary")
+        self.save_button.clicked.connect(self.save_current_page)
+        self.save_button.hide()
+        footer_layout.addWidget(self.save_button)
         layout.addWidget(footer)
 
         self.toast = QFrame(central)
@@ -334,6 +353,7 @@ class AppController:
             return
         self.current_page = key
         self.stack.setCurrentWidget(self.pages[key])
+        self._update_footer()
         if key == "spec" and getattr(self, "spec_flow", None):
             # UPD-UI (P-07): предпросмотр и итоги пересобираются при
             # переключении на видимую страницу.
@@ -361,6 +381,7 @@ class AppController:
             return
         self.current_page = key
         self.stack.setCurrentWidget(self.pages[key])
+        self._update_footer()
         for row in range(self.nav.count()):
             item = self.nav.item(row)
             if item.data(Qt.ItemDataRole.UserRole) == key:
@@ -622,6 +643,24 @@ class AppController:
 
     def _on_save_shortcut(self) -> None:
         self.save_current_page()
+
+    def _update_footer(self) -> None:
+        """Кнопка футера и её подпись зависят от открытой страницы.
+
+        Tk-паритет main._update_footer (хвост M3): подпись по карте
+        FOOTER_SAVE_LABELS с U14-суффиксом «(Ctrl+S)»; на «Реестре» и
+        «Настройках» кнопка скрыта (Tk pack_forget). Команда — общий
+        диспетчер save_current_page: тот же маршрут, что и Ctrl+S.
+        Вызывается из обоих маршрутов смены страницы (_select_page и
+        select_page) и при построении каркаса.
+        """
+        label = FOOTER_SAVE_LABELS.get(self.current_page)
+        if label is None:
+            self.save_button.hide()
+        else:
+            self.save_button.setText(f"{label} (Ctrl+S)")
+            self.save_button.show()
+        self.refresh_status()
 
     # ------------------------------------------------------------------ #
     #  Статус и тост

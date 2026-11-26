@@ -43,7 +43,7 @@ import qt_dialogs
 import qt_theme
 import single_instance
 import storage
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt
 from PySide6.QtWidgets import QLabel, QMessageBox
 
 import main_qt  # noqa: E402 — после установки QT_QPA_PLATFORM
@@ -65,10 +65,21 @@ OOO_FIELDS = {
 
 @pytest.fixture()
 def controller(qapp, appdata):
-    """Каркас на изолированном профиле; таймеры останавливаются после теста."""
+    """Каркас на изолированном профиле; таймеры и окно убираются после.
+
+    Flush DeferredDelete (наблюдение M4): обычный processEvents не
+    сбрасывает отложенные удаления Qt — без явного flush каркасы копятся
+    между тестами и время setup растёт линейно по файлу. Окно здесь
+    не показывается — deleteLater без close(), чтобы не входить в
+    closeEvent (защита несохранённых данных DEF-2 в этом файле не
+    подменена — настоящий диалог заблокировал бы прогон).
+    """
     ctrl = main_qt.AppController(qapp)
     yield ctrl
     ctrl._stop_timers()
+    ctrl.window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
 
 
 # --------------------------------------------------------------------------- #
@@ -95,6 +106,49 @@ def test_nav_sections_mirror_tk_pages(controller):
 
 def test_default_page_is_spec(controller):
     assert controller.current_page == main_qt.DEFAULT_PAGE == "spec"
+
+
+def test_footer_save_button_follows_page(controller):
+    """Хвост M3 (Tk _update_footer): подпись и видимость кнопки футера.
+
+    На страницах документов кнопка видна с U14-суффиксом «(Ctrl+S)» и
+    подписью по Tk-карте; на «Реестре» и «Настройках» скрыта (Tk
+    pack_forget). Окно не показывается — проверяется программный флаг
+    isHidden(), не экранный isVisible().
+    """
+    for key, label in (
+        ("spec", "Сохранить спецификацию (Ctrl+S)"),
+        ("counterparty", "Сохранить контрагента (Ctrl+S)"),
+        ("contract", "Сохранить договор (Ctrl+S)"),
+        ("additional", "Сохранить доп. соглашение (Ctrl+S)"),
+    ):
+        controller.select_page(key)
+        assert not controller.save_button.isHidden(), key
+        assert controller.save_button.text() == label, key
+    for key in ("registry", "settings"):
+        controller.select_page(key)
+        assert controller.save_button.isHidden(), key
+
+
+def test_footer_save_button_invokes_current_flow_save(controller):
+    """Кнопка футера ведёт в общий диспетчер save_current_page.
+
+    Маршрут клика = Ctrl+S: кнопка → save_current_page → flow.save()
+    текущей страницы. Подменяется живой поток-заглушка (страницы M3+
+    в этом файле не устанавливаются — каркас с плейсхолдерами).
+    """
+    calls = []
+    controller.spec_flow = SimpleNamespace(
+        save=lambda: calls.append("spec"),
+        is_form_dirty=lambda: False,
+        on_page_open=lambda: None,
+    )
+    controller.select_page("spec")
+    controller.save_button.click()
+    assert calls == ["spec"]
+    controller.select_page("registry")
+    controller.save_button.click()  # кнопка скрыта — клик не проходит визуально
+    assert calls == ["spec"]
 
 
 def test_placeholder_pages_announce_stage(controller):

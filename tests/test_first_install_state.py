@@ -12,14 +12,14 @@ r"""Контракт поставки 2.16.0: первая установка и
    затрагивает профиль: реестр, настройки и ключ DaData переживают
    установку новой версии (пользователь не теряет контрагентов и документы).
    Полная очистка профиля — только явное решение пользователя при удалении
-   программы (вопрос деинсталлятора, installer.iss [Code]).
+   программы (вопрос деинсталлятора, installer_qt.iss [Code]).
 """
 from __future__ import annotations
 
 from pathlib import Path
 
 import dadata_client as dadata
-import main
+import app_common
 import storage
 
 
@@ -45,8 +45,10 @@ def test_fresh_install_without_dadata_key(appdata):
 
 def test_fresh_install_without_settings_file(appdata):
     # settings.json появляется при первом сохранении настроек, а не при старте
-    assert not Path(main.settings_path()).exists()
-    assert main.load_settings() == {}
+    # (settings_path/load_settings/write_settings — GUI-free app_common;
+    # Tk main.py, который реэкспортировал их, удалён пост-M8)
+    assert not Path(app_common.settings_path()).exists()
+    assert app_common.load_settings() == {}
 
 
 def test_fresh_install_creates_only_db(appdata):
@@ -69,7 +71,7 @@ def test_update_keeps_registry_settings_and_key(appdata):
     )
     store.add_document("contract", party["id"], "12", "20.11.2026", {"sum": "150000"})
     assert dadata.save_api_key("test-key-42")
-    assert main.write_settings({"theme": "dark", "auto_update_check": False})
+    assert app_common.write_settings({"theme": "dark", "auto_update_check": False})
 
     # «Установка новой версии поверх»: тот же профиль, новое хранилище
     reinstalled = storage.DataStore()
@@ -78,4 +80,4 @@ def test_update_keeps_registry_settings_and_key(appdata):
     assert parties[0]["fields"]["name"] == "ООО Ромашка"
     assert len(reinstalled.active_documents()) == 1
     assert dadata.load_api_key() == "test-key-42"
-    assert main.load_settings() == {"theme": "dark", "auto_update_check": False}
+    assert app_common.load_settings() == {"theme": "dark", "auto_update_check": False}

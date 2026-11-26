@@ -1,39 +1,38 @@
-"""Юнит-тесты проверки обновлений — updater.py и UpdateController (2.15.0).
+"""Юнит-тесты GUI-free ядра проверки обновлений — updater.py (2.15.0+).
 
-Сеть полностью изолирована: HTTP-функции подменяются, реальных запросов
-к GitHub тесты не делают (env-глушилка EWDOCHUB_NO_UPDATE_CHECK ставится
-в conftest). Проверяются контракты:
+Пост-M8 (удаление Tk-слоя): UpdateController (Tk) удалён вместе со слоем;
+интерфейсные контракты канала обновлений покрыты Qt-тестами
+(test_updater_qt — guard busy, maybe_auto_check, диалог результата,
+окно скачивания с отменой, run_installer). Здесь остаются чистые
+контракты ядра, общие для любой сборки:
 
   * версии: разбор «v2.15.0», «2.15», мусора; строгое сравнение с
     выравниванием длины («2.15» == «2.15.0»);
   * троттлинг автопроверки: пустые настройки — пора, свежая отметка — нет;
   * env-глушилка приоритетнее всего: check_enabled() → False;
   * разбор ответа GitHub: обычный релиз, draft → None, без тега → None,
-    поиск ``*-setup.exe`` в ассетах;
+    поиск ``*-setup.exe`` в ассетах; флейвор-матрица И.2 (свой/чужой
+    ассет, qt-only релиз);
   * check_for_update: «доступна новая», «версия последняя», сеть → понятный
     текст ошибки (HTTP 403, URLError, таймаут), без исключений наружу;
-  * UpdateController: guard busy, три рубильника maybe_auto_check,
-    обработка результата _finish (диалог/тишина/ошибка) с подменой
-    ui.alert / ui.confirm / webbrowser — без Tk, duck-typed приложение.
+  * скачивание: allowlist хостов (SEC-1/D11), лимит размера, прогресс,
+    отмена без остаточных файлов; SHA-256 и разбор SHA256SUMS.txt;
+  * run_installer_command: вне Windows и без файла — честный отказ
+    (перенацелено с updater_controller на updater.run_installer_command).
+
+Сеть полностью изолирована: HTTP-функции подменяются, реальных запросов
+к GitHub тесты не делают (env-глушилка EWDOCHUB_NO_UPDATE_CHECK ставится
+в conftest).
 """
 from __future__ import annotations
 
-import logging
-import queue
-import sys
-import threading
 import urllib.error
-from types import SimpleNamespace
 
 import pytest
 
 import updater
-import updater_controller as ucc
 
 
-# --------------------------------------------------------------------------- #
-#  Версии
-# --------------------------------------------------------------------------- #
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -220,251 +219,6 @@ def test_human_error_404_mentions_missing_releases():
         urllib.error.HTTPError("x", 404, "not found", {}, None))
     assert "не опубликованы" in message
 
-
-# --------------------------------------------------------------------------- #
-#  UpdateController: duck-typed приложение без Tk
-# --------------------------------------------------------------------------- #
-class FakeVar:
-    def __init__(self, value=""):
-        self.value = value
-
-    def get(self):
-        return self.value
-
-    def set(self, value):
-        self.value = value
-
-
-class FakeButton:
-    def __init__(self):
-        self.configs: list[dict] = []
-
-    def configure(self, **kwargs):
-        self.configs.append(kwargs)
-
-
-class FakeApp:
-    def __init__(self):
-        self.root = SimpleNamespace(after=lambda *_: None)
-        self._settings: dict = {}
-        self._update_status_var = FakeVar("")
-        self._update_check_button = FakeButton()
-        self.calls: list = []
-        self.persist_ok = True
-        self.choice_result = None  # 2.18.0: ответ диалога обновления
-
-    def _persist_settings(self):
-        self.calls.append("persist")
-        return self.persist_ok
-
-    def _choice_dialog(self, title, message, options):
-        self.calls.append(("choice", title, message, tuple(o[0] for o in options)))
-        return self.choice_result
-
-    def close(self):
-        self.calls.append("close")
-
-
-@pytest.fixture()
-def app():
-    a = FakeApp()
-    a._update_flow = ucc.UpdateController(a)
-    return a
-
-
-@pytest.fixture()
-def ui_stubs(monkeypatch):
-    state = {"alerts": [], "confirms": [], "confirm_result": True,
-             "opened": []}
-
-    def fake_alert(root, title, message, kind="info", ok_text="ОК"):
-        state["alerts"].append((title, message, kind))
-
-    def fake_confirm(root, title, message, **kwargs):
-        state["confirms"].append((title, message, kwargs))
-        return state["confirm_result"]
-
-    def fake_open(url):
-        state["opened"].append(url)
-        return True
-
-    monkeypatch.setattr(ucc.ui, "alert", fake_alert)
-    monkeypatch.setattr(ucc.ui, "confirm", fake_confirm)
-    monkeypatch.setattr(ucc.webbrowser, "open", fake_open)
-    return state
-
-
-def test_maybe_auto_check_respects_env(monkeypatch, app):
-    monkeypatch.setenv(updater.DISABLE_ENV, "1")
-    app._update_flow.maybe_auto_check()
-    assert app._update_flow.busy is False
-    assert app._update_flow.result_queue is None
-
-
-def test_maybe_auto_check_respects_user_setting(monkeypatch, app):
-    monkeypatch.delenv(updater.DISABLE_ENV, raising=False)
-    app._settings[updater.SETTINGS_KEY_AUTO] = False
-    app._update_flow.maybe_auto_check()
-    assert app._update_flow.busy is False
-
-
-def test_maybe_auto_check_respects_throttle(monkeypatch, app):
-    monkeypatch.delenv(updater.DISABLE_ENV, raising=False)
-    app._settings[updater.SETTINGS_KEY_TS] = __import__("time").time()
-    app._update_flow.maybe_auto_check()
-    assert app._update_flow.busy is False
-
-
-def test_maybe_auto_check_starts_when_due(monkeypatch, app):
-    # Полный цикл со «синхронным потоком» и очередью, опрос вручную.
-    monkeypatch.delenv(updater.DISABLE_ENV, raising=False)
-    started: list = []
-
-    class SyncThread:
-        def __init__(self, target, args=(), daemon=False):
-            self._target, self._args = target, args
-
-        def start(self):
-            started.append(True)
-            self._target(*self._args)
-
-    monkeypatch.setattr(ucc.threading, "Thread", SyncThread)
-    monkeypatch.setattr(
-        updater, "check_for_update",
-        lambda current, timeout=updater.TIMEOUT: {
-            "status": "latest", "message": "ok", "release": None})
-    app._update_flow.maybe_auto_check()
-    assert started == [True]
-    # Результат в очереди; _finish ещё не выполнялся (Tk не опрашивал).
-    assert app._update_flow.busy is True
-    auto, result = app._update_flow.result_queue.get_nowait()
-    assert auto is True and result["status"] == "latest"
-
-
-def test_check_now_guard_while_busy(app):
-    app._update_flow.busy = True
-    app._update_flow.check_now()
-    # Guard: новая очередь не создаётся, поток не запускается.
-    assert app._update_flow.result_queue is None
-
-
-def test_finish_update_dialog_offers_install_and_download(app, ui_stubs, monkeypatch):
-    release = {"tag": "v2.16.0", "version_str": "2.16.0",
-               "url": "https://github.com/sutsko89/DocHub/releases/tag/v2.16.0",
-               "installer_url": "https://github.com/x/EW.DocHub-2.16.0-setup.exe"}
-    started = []
-    monkeypatch.setattr(app._update_flow, "start_download",
-                        lambda rel: started.append(rel))
-    app.choice_result = "install"
-    app._update_flow._finish(False, {"status": "update", "message": "",
-                                     "release": release})
-    assert app._update_flow.busy is False
-    assert started == [release], "«Обновить сейчас» запускает скачивание"
-    assert ui_stubs["opened"] == []
-    # Времени отметка + настройки сохранены + статус обновлён.
-    assert updater.SETTINGS_KEY_TS in app._settings
-    assert "persist" in app.calls
-    choices = [call for call in app.calls if call[0] == "choice"]
-    assert choices, "диалог предлагается пользователю"
-    assert "install" in choices[0][3], "в диалоге есть «Обновить сейчас»"
-
-
-def test_finish_update_dialog_page_choice_opens_browser(app, ui_stubs):
-    release = {"tag": "v2.16.0", "version_str": "2.16.0",
-               "url": "https://github.com/sutsko89/DocHub/releases/tag/v2.16.0",
-               "installer_url": "https://github.com/x/EW.DocHub-2.16.0-setup.exe"}
-    app.choice_result = "page"
-    app._update_flow._finish(False, {"status": "update", "message": "",
-                                     "release": release})
-    assert ui_stubs["opened"] == [release["url"]]
-
-
-def test_finish_update_dialog_later_keeps_page(app, ui_stubs):
-    release = {"tag": "v2.16.0", "version_str": "2.16.0", "url": "https://x",
-               "installer_url": "https://github.com/x/EW.DocHub-2.16.0-setup.exe"}
-    app.choice_result = "later"
-    app._update_flow._finish(False, {"status": "update", "message": "",
-                                     "release": release})
-    assert ui_stubs["opened"] == []
-
-
-def test_finish_update_without_installer_offers_page_directly(app, ui_stubs):
-    release = {"tag": "v2.16.0", "version_str": "2.16.0", "url": "https://x"}
-    app.choice_result = None  # окно закрыли крестом
-    app._update_flow._finish(False, {"status": "update", "message": "",
-                                     "release": release})
-    assert ui_stubs["opened"] == [], "закрытие диалога ничего не открывает"
-    options = app.calls[0][3]
-    assert "install" not in options, "без установщика «Обновить сейчас» не предлагается"
-
-
-def test_finish_auto_stays_silent_when_latest(app, ui_stubs):
-    app._update_flow._finish(True, {"status": "latest", "message": "ok",
-                                    "release": None})
-    assert ui_stubs["alerts"] == []
-    assert ui_stubs["confirms"] == []
-    assert updater.SETTINGS_KEY_TS in app._settings
-
-
-def test_finish_auto_stays_silent_on_error(app, ui_stubs):
-    app._update_flow._finish(True, {"status": "error", "message": "нет сети",
-                                    "release": None})
-    assert ui_stubs["alerts"] == []
-    assert updater.SETTINGS_KEY_TS in app._settings
-
-
-def test_finish_manual_latest_shows_success(app, ui_stubs):
-    app._update_flow._finish(False, {"status": "latest", "message": "ok",
-                                     "release": None})
-    assert len(ui_stubs["alerts"]) == 1
-    title, message, kind = ui_stubs["alerts"][0]
-    assert "Обновлений нет" in title and kind == "success"
-
-
-def test_finish_manual_error_shows_message(app, ui_stubs):
-    app._update_flow._finish(False, {"status": "error", "message": "нет сети",
-                                     "release": None})
-    title, message, kind = ui_stubs["alerts"][0]
-    assert "Не удалось проверить" in title and kind == "error"
-    assert "нет сети" in message
-
-
-def test_finish_blocks_button_during_check(app):
-    flow = app._update_flow
-    flow._set_busy_ui(True)
-    assert app._update_check_button.configs[-1]["state"] == "disabled"
-    flow._set_busy_ui(False)
-    assert app._update_check_button.configs[-1]["state"] == "normal"
-    assert app._update_check_button.configs[-1]["text"] == "Проверить обновления"
-
-
-def test_set_busy_ui_without_button_is_safe():
-    # Карточка «Обновления» ещё не построена — ничего не должно падать.
-    bare = SimpleNamespace()
-    flow = ucc.UpdateController(bare)
-    flow._set_busy_ui(True)  # не бросает
-
-
-def test_result_tick_silent_when_window_closes(app):
-    # Окно закрывается: after() бросает RuntimeError — цикл просто завершается.
-    def broken_after(*_args):
-        raise RuntimeError("main loop is closed")
-
-    app.root = SimpleNamespace(after=broken_after)
-    app._update_flow.result_queue = queue.Queue()  # пустая → queue.Empty
-    app._update_flow.result_tick()  # не бросает, очередь живёт до следующего тика
-
-
-def test_status_text_contains_version(app, monkeypatch):
-    import app_common
-
-    monkeypatch.setattr(app_common, "APP_VERSION", "9.9.9", raising=False)
-    assert "9.9.9" in app._update_flow.status_text()
-
-
-# --------------------------------------------------------------------------- #
-#  Скачивание и целостность (2.18.0)
-# --------------------------------------------------------------------------- #
 def test_parse_release_payload_extracts_sums_and_installer_name():
     payload = {
         "tag_name": "v2.18.0", "name": "EW.DocHub 2.18.0", "draft": False,
@@ -480,7 +234,6 @@ def test_parse_release_payload_extracts_sums_and_installer_name():
     assert release["installer_url"].endswith("-setup.exe")
     assert release["sums_url"].endswith("SHA256SUMS.txt")
     assert release["installer_name"] == "EW.DocHub-2.18.0-setup.exe"
-
 
 class _FakeResponse:
     """Duck-typed ответ urlopen: отдаёт payload порциями с заголовками."""
@@ -689,276 +442,6 @@ def test_verify_sha256(tmp_path):
     assert not updater.verify_sha256(str(path), "0" * 64)
     assert not updater.verify_sha256(str(path), "")
 
-
-def test_download_worker_done_and_sha_check(app, tmp_path, monkeypatch):
-    import hashlib
-    import queue as queue_mod
-
-    release = {
-        "installer_name": "EW.DocHub-2.18.0-setup.exe",
-        "sums_url": "https://github.com/x/SHA256SUMS.txt",
-    }
-    payload = b"installer-bytes"
-    path = tmp_path / "EW.DocHub-2.18.0-setup.exe"
-    path.write_bytes(payload)
-    digest = hashlib.sha256(payload).hexdigest()
-
-    monkeypatch.setattr(updater, "download_file", lambda url, dest, **kw: path)
-    monkeypatch.setattr(updater, "fetch_text", lambda url: f"{digest}  {release['installer_name']}")
-    verified = []
-    monkeypatch.setattr(updater, "verify_sha256",
-                        lambda p, expected: (verified.append(p), True)[1])
-    result_queue = queue_mod.Queue()
-    app._update_flow._download_worker(
-        release, "https://x/setup.exe", threading.Event(), result_queue)
-
-    items = []
-    while not result_queue.empty():
-        items.append(result_queue.get_nowait())
-    kinds = [item[0] for item in items]
-    assert "phase" in kinds and "done" in kinds
-    assert items[-1][0] == "done"
-    assert verified, "SHA-256 проверяется перед запуском установщика"
-
-
-def test_download_worker_sha_mismatch_removes_file(app, tmp_path, monkeypatch):
-    import queue as queue_mod
-
-    release = {
-        "installer_name": "EW.DocHub-2.18.0-setup.exe",
-        "sums_url": "https://github.com/x/SHA256SUMS.txt",
-    }
-    path = tmp_path / "EW.DocHub-2.18.0-setup.exe"
-    path.write_bytes(b"tampered")
-    monkeypatch.setattr(updater, "download_file", lambda url, dest, **kw: path)
-    monkeypatch.setattr(updater, "fetch_text", lambda url: f"{'a' * 64}  {release['installer_name']}")
-    removed = []
-    monkeypatch.setattr(updater, "verify_sha256", lambda p, expected: False)
-    monkeypatch.setattr(ucc.os, "remove", lambda p: removed.append(p))
-    result_queue = queue_mod.Queue()
-    app._update_flow._download_worker(
-        release, "https://x/setup.exe", threading.Event(), result_queue)
-
-    items = []
-    while not result_queue.empty():
-        items.append(result_queue.get_nowait())
-    assert items[-1][0] == "error"
-    assert "целостности" in items[-1][1]
-    assert removed, "файл с неверной суммой удаляется"
-
-
-def test_download_worker_without_sums_reports_error(app, tmp_path, monkeypatch):
-    import queue as queue_mod
-
-    release = {"installer_name": "setup.exe", "sums_url": ""}
-    path = tmp_path / "setup.exe"
-    path.write_bytes(b"x")
-    monkeypatch.setattr(updater, "download_file", lambda url, dest, **kw: path)
-    result_queue = queue_mod.Queue()
-    app._update_flow._download_worker(
-        release, "https://x/setup.exe", threading.Event(), result_queue)
-    items = []
-    while not result_queue.empty():
-        items.append(result_queue.get_nowait())
-    assert items[-1][0] == "error"
-    assert "SHA256SUMS" in items[-1][1]
-
-
-def test_download_worker_cancelled(app, tmp_path, monkeypatch):
-    import queue as queue_mod
-
-    release = {"installer_name": "setup.exe", "sums_url": ""}
-
-    def cancelled_download(url, dest, **kwargs):
-        raise updater.DownloadCancelled()
-
-    monkeypatch.setattr(updater, "download_file", cancelled_download)
-    result_queue = queue_mod.Queue()
-    app._update_flow._download_worker(
-        release, "https://x/setup.exe", threading.Event(), result_queue)
-    assert result_queue.get_nowait()[0] == "cancelled"
-
-
-def test_run_installer_command_requires_windows(app, tmp_path, monkeypatch):
-    path = tmp_path / "setup.exe"
-    path.write_bytes(b"MZ")
-    # M7: проверка платформы переехала вместе с функцией в updater.py —
-    # цель подмены следует за реализацией (контракт «вне Windows отказ»).
-    monkeypatch.setattr(updater.sys, "platform", "linux")
-    try:
-        ucc.run_installer_command(str(path))
-        raised = None
-    except OSError as exc:
-        raised = exc
-    assert raised is not None, "вне Windows установщик не запускается"
-
-
-def test_run_installer_command_missing_file(tmp_path):
-    try:
-        ucc.run_installer_command(str(tmp_path / "nope.exe"))
-        raised = None
-    except FileNotFoundError:
-        raised = True
-    assert raised, "отсутствующий установщик обнаруживается"
-
-
-def test_run_installer_and_app_close(app, tmp_path, monkeypatch):
-    launched = []
-    closed = []
-    path = tmp_path / "setup.exe"
-    path.write_bytes(b"MZ")
-    monkeypatch.setattr(ucc, "run_installer_command",
-                        lambda p: launched.append(p))
-    app.root = SimpleNamespace(after=lambda ms, fn: closed.append((ms, fn)),
-                               close=lambda: closed.append("closed"))
-    app._update_flow.run_installer(str(path))
-    assert launched == [str(path)]
-    assert closed, "после запуска установщика приложение закрывается"
-
-
-def test_confirm_install_declined_keeps_running(app, ui_stubs, monkeypatch):
-    ui_stubs["confirm_result"] = False
-    launched = []
-    monkeypatch.setattr(ucc, "run_installer_command", lambda p: launched.append(p))
-    app._update_flow._confirm_install("/tmp/setup.exe")
-    assert launched == [], "отказ не запускает установку"
-
-
-def test_start_download_without_installer_opens_page(app, ui_stubs, monkeypatch):
-    release = {"url": "https://github.com/sutsko89/DocHub/releases"}
-    app._update_flow.start_download(release)
-    assert ui_stubs["opened"] == [release["url"]], "нет установщика — страница релиза"
-
-
-def test_download_tick_done_shows_confirm(app, ui_stubs, monkeypatch):
-    import queue as queue_mod
-
-    launched = []
-    monkeypatch.setattr(ucc, "run_installer_command", lambda p: launched.append(p))
-    flow = app._update_flow
-    flow.download_queue = queue_mod.Queue()
-    flow.download_queue.put(("done", "/tmp/EW.DocHub-2.18.0-setup.exe"))
-    flow.download_tick()
-    assert launched == ["/tmp/EW.DocHub-2.18.0-setup.exe"]
-    assert len(ui_stubs["confirms"]) == 1, "перед установкой — подтверждение"
-
-
-def test_download_tick_error_alerts(app, ui_stubs):
-    import queue as queue_mod
-
-    flow = app._update_flow
-    flow.download_queue = queue_mod.Queue()
-    flow.download_queue.put(("error", "Нет соединения"))
-    flow.download_tick()
-    assert len(ui_stubs["alerts"]) == 1
-    assert "Обновление не удалось" in ui_stubs["alerts"][0][0]
-    assert "Нет соединения" in ui_stubs["alerts"][0][1]
-
-
-# --------------------------------------------------------------------------- #
-#  download_tick: цикл опроса (регрессия 2.19.2 — зависание «0,0 МБ из 19,5 МБ»)
-# --------------------------------------------------------------------------- #
-class FakeProgress:
-    """Полоса прогресса-двойник: помнит установленные значения."""
-
-    def __init__(self):
-        self.values: list[float] = []
-
-    def set(self, value):
-        self.values.append(value)
-
-
-def test_download_tick_progress_keeps_polling(app, ui_stubs):
-    """Событие progress НЕ терминальное: after перевешивается, цикл живёт.
-
-    Регрессия 2.18.0: после первого пакета прогресса опрос умирал — окно
-    застывало на «0,0 МБ из 19,5 МБ», а финальное done никто не забирал.
-    """
-    flow = app._update_flow
-    scheduled: list = []
-    app.root = SimpleNamespace(after=lambda *a: scheduled.append(a))
-    flow.download_queue = queue.Queue()
-    flow.download_queue.put(("progress", 0, 20447232))
-    flow.download_tick()
-    assert scheduled, "после события прогресса after перевешивается"
-    assert scheduled[-1][0] == 80
-    assert scheduled[-1][1] == flow.download_tick
-    assert flow.download_queue is not None, "прогресс не завершает опрос"
-
-
-def test_download_tick_progress_updates_ui(app, ui_stubs):
-    flow = app._update_flow
-    flow._download_progress = FakeProgress()
-    flow._download_status_var = FakeVar("")
-    flow.download_queue = queue.Queue()
-    flow.download_queue.put(("progress", 5 * 1024 * 1024, 19.5 * 1024 * 1024))
-    flow.download_tick()
-    assert flow._download_progress.values, "полоса прогресса обновляется"
-    assert "5.0 МБ из" in flow._download_status_var.value
-
-
-def test_download_tick_phase_keeps_window_and_polling(app, ui_stubs):
-    """Фаза проверки суммы не закрывает окно и не останавливает опрос."""
-    flow = app._update_flow
-    scheduled: list = []
-    app.root = SimpleNamespace(after=lambda *a: scheduled.append(a))
-    flow._download_status_var = FakeVar("")
-    destroyed: list = []
-    flow.download_window = SimpleNamespace(
-        winfo_exists=lambda: True, destroy=lambda: destroyed.append("w"))
-    flow.download_queue = queue.Queue()
-    flow.download_queue.put(("phase", "Проверка целостности файла…"))
-    flow.download_tick()
-    assert flow._download_status_var.value == "Проверка целостности файла…"
-    assert destroyed == [], "фаза проверки не закрывает окно скачивания"
-    assert flow.download_queue is not None, "фаза проверки не завершает опрос"
-    assert scheduled, "после фазы опрос продолжается"
-
-
-def test_download_tick_drains_burst_then_confirms(app, ui_stubs, monkeypatch):
-    """Пачка progress+phase+done за один тик: осушается целиком до done."""
-    launched = []
-    monkeypatch.setattr(ucc, "run_installer_command", lambda p: launched.append(p))
-    flow = app._update_flow
-    flow._download_progress = FakeProgress()
-    flow._download_status_var = FakeVar("")
-    scheduled: list = []
-    app.root = SimpleNamespace(after=lambda *a: scheduled.append(a))
-    flow.download_window = SimpleNamespace(
-        winfo_exists=lambda: True, destroy=lambda: None)
-    flow.download_queue = queue.Queue()
-    for item in (("progress", 0, 20447232),
-                 ("progress", 1024 * 1024, 20447232),
-                 ("phase", "Проверка целостности файла…"),
-                 ("done", "/tmp/EW.DocHub-2.19.2-setup.exe")):
-        flow.download_queue.put(item)
-    flow.download_tick()
-    assert len(flow._download_progress.values) == 2, "оба события прогресса обработаны"
-    assert flow._download_status_var.value == "Проверка целостности файла…"
-    assert launched == ["/tmp/EW.DocHub-2.19.2-setup.exe"], "done доходит до установки"
-    assert len(ui_stubs["confirms"]) == 1, "перед установкой — подтверждение"
-    assert flow.download_queue is None, "терминальное событие останавливает опрос"
-    # run_installer запланировал закрытие приложения через after(500, close);
-    # опрос очереди (интервал 80) после done не возобновляется.
-    assert all(a[0] != 80 for a in scheduled), "после done опрос не планируется"
-
-
-def test_download_tick_cancelled_stops_polling(app, ui_stubs):
-    """Отмена — терминальное событие: опрос остановлен, без диалогов."""
-    flow = app._update_flow
-    scheduled: list = []
-    app.root = SimpleNamespace(after=lambda *a: scheduled.append(a))
-    flow.download_queue = queue.Queue()
-    flow.download_queue.put(("cancelled", None))
-    flow.download_tick()
-    assert flow.download_queue is None
-    assert ui_stubs["alerts"] == [] and ui_stubs["confirms"] == []
-    assert scheduled == [], "терминальное событие не планирует новый опрос"
-
-
-# --------------------------------------------------------------------------- #
-#  Выбор ассета по флейвору (И.2 плана миграции, этап M7)
-# --------------------------------------------------------------------------- #
 def test_parse_installer_name_matrix():
     """Имя ассета → флейвор: Qt-суффикс длиннее Tk, проверяется первым."""
     assert updater.parse_installer_name("EW.DocHub-2.29.0-setup.exe") == "tk"
@@ -1074,17 +557,28 @@ def test_match_sums_line_finds_flavor_asset_by_name():
         sums, "EW.DocHub-2.30.0-qt-setup.exe") == ""
 
 
-def test_run_installer_command_moved_to_core(tmp_path):
-    """M7: реализация в GUI-free ядре; Tk-контроллер делегирует имя."""
-    import updater_controller as ucc
+# --------------------------------------------------------------------------- #
+#  run_installer_command: платформа и файл проверяются до запуска
+#  (пост-M8: перенацелено с updater_controller на GUI-free updater)
+# --------------------------------------------------------------------------- #
+def test_run_installer_command_requires_windows(tmp_path, monkeypatch):
+    path = tmp_path / "setup.exe"
+    path.write_bytes(b"MZ")
+    # M7: проверка платформы переехала вместе с функцией в updater.py —
+    # цель подмены следует за реализацией (контракт «вне Windows отказ»).
+    monkeypatch.setattr(updater.sys, "platform", "linux")
+    try:
+        updater.run_installer_command(str(path))
+        raised = None
+    except OSError as exc:
+        raised = exc
+    assert raised is not None, "вне Windows установщик не запускается"
 
-    assert ucc.run_installer_command is not None
-    # Отсутствующий файл — та же ошибка, что и до переезда (Tk-контракт).
-    with pytest.raises(FileNotFoundError):
+
+def test_run_installer_command_missing_file(tmp_path):
+    try:
         updater.run_installer_command(str(tmp_path / "nope.exe"))
-    with pytest.raises(FileNotFoundError):
-        ucc.run_installer_command(str(tmp_path / "nope.exe"))
-    # Не-Windows — честный отказ (обновление — Windows-сценарий).
-    if not sys.platform.startswith("win"):
-        with pytest.raises(OSError):
-            updater.run_installer_command(str(tmp_path / "setup.exe"))
+        raised = None
+    except FileNotFoundError:
+        raised = True
+    assert raised, "отсутствующий установщик обнаруживается"

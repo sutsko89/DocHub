@@ -39,6 +39,7 @@ if sys.platform != "win32" and not os.environ.get("DISPLAY"):
 import pytest
 
 import document_builder
+import lifecycle_qt
 import main_qt
 import qt_dialogs
 import services
@@ -455,7 +456,8 @@ def test_save_creates_file_in_party_folder_and_registry_record(
     fill_number(controller, "12")
     flow.day_entry.setText("10")
     flow.month_combo.setCurrentText("января")
-    monkeypatch.setattr(flow, "documents_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(lifecycle_qt, "documents_dir",
+                        lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     flow.save_spec()
 
     files = list(tmp_path.rglob("*.docx"))
@@ -520,7 +522,8 @@ def test_duplicate_number_requires_confirmation(controller, seeded_party,
     flow = controller.spec_flow
     fill_item(controller)
     fill_number(controller, "12")
-    monkeypatch.setattr(flow, "documents_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(lifecycle_qt, "documents_dir",
+                        lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     flow.save_spec()  # первое сохранение — дубля нет, подтверждение не нужно
     assert len(_specs_of(controller)) == 1
     assert len(DUPLICATE_CONFIRM_CALLS) == 0
@@ -557,7 +560,8 @@ def test_def4_rollback_honest_message_and_no_orphan(controller, seeded_party,
         return False
 
     monkeypatch.setattr(controller.store, "save", failing_save)
-    monkeypatch.setattr(flow, "documents_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(lifecycle_qt, "documents_dir",
+                        lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     flow.save_spec()
 
     assert _specs_of(controller) == [], "фантом записи не остаётся"
@@ -586,7 +590,8 @@ def test_def2_unfilled_token_blocks_save_and_names_token(
     flow = controller.spec_flow
     fill_item(controller)
     fill_number(controller, "12")
-    monkeypatch.setattr(flow, "documents_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(lifecycle_qt, "documents_dir",
+                        lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     doc = document_builder.docx_from_text("Спецификация {{item_1}} и {{INN}}")
     monkeypatch.setattr(services, "build_record_docx", lambda draft, store_: doc)
     flow.save_spec()
@@ -609,7 +614,8 @@ def test_ctrl_s_saves_current_page(controller, seeded_party, monkeypatch,
     flow = controller.spec_flow
     fill_item(controller)
     fill_number(controller, "12")
-    monkeypatch.setattr(flow, "documents_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(lifecycle_qt, "documents_dir",
+                        lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     controller._on_save_shortcut()
     assert len(_specs_of(controller)) == 1
 
@@ -686,7 +692,8 @@ def test_qt_saved_record_readable_by_fresh_store(controller, seeded_party,
     flow = controller.spec_flow
     fill_item(controller)
     fill_number(controller, "12")
-    monkeypatch.setattr(flow, "documents_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(lifecycle_qt, "documents_dir",
+                        lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     flow.save_spec()
 
     with sqlite3.connect(storage.db_path()) as conn:

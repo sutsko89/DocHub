@@ -300,3 +300,27 @@ def test_rollback_success_path_has_no_extra_claims(store, tmp_path, ooo_fields):
     assert result["ok"] is True and result["error"] is None
     assert "orphan_path" not in result
     assert "удалён" not in (result["error"] or "")
+
+
+# --------------------------------------------------------------------------- #
+#  is_inside_directory: путь не выходит за пределы папки (п. 2.7)
+#  (перенесено из test_settings_controller вместе с удалением Tk-слоя:
+#   SettingsController.is_inside_directory делегировал сюда)
+# --------------------------------------------------------------------------- #
+def test_is_inside_directory_positive():
+    base = os.path.join("base", "docs")
+    assert services.is_inside_directory(base, os.path.join(base, "a.docx"))
+
+
+def test_is_inside_directory_negative():
+    assert not services.is_inside_directory(
+        os.path.join("base", "docs"), os.path.join("base", "other", "x.docx"))
+
+
+def test_is_inside_directory_empty_path():
+    assert not services.is_inside_directory("base", "")
+
+
+def test_is_inside_directory_broken_base_returns_false():
+    """Сбой (пустая база → ValueError commonpath) — False, не исключение."""
+    assert services.is_inside_directory("", "x") is False

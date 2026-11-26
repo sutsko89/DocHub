@@ -91,10 +91,14 @@ def test_window_title_matches_single_instance_contract(controller):
 
 
 def test_nav_sections_mirror_tk_pages(controller):
-    """Ключи разделов Qt-панели — те же, что у Tk NAV_PAGES (без «Settings drift»)."""
-    import main  # Tk-каркас: только чтение констант, окна не создаёт
+    """Ключи разделов Qt-панели — те же, что у Tk NAV_PAGES (без «Settings drift»).
 
-    tk_keys = [key for key, _title, _icon in main.NAV_PAGES]
+    Tk-слой удалён пост-M8: список заморожен как эталон паритета 2.28.2
+    (дословно main.NAV_PAGES на момент удаления, v2.29.0).
+    """
+    tk_keys = [
+        "counterparty", "contract", "additional", "spec", "registry", "settings",
+    ]
     qt_keys = [key for key, _title, _stage in main_qt.NAV_PAGES]
     assert qt_keys == tk_keys
     rows = [

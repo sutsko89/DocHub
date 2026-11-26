@@ -10,16 +10,17 @@
   * проверка выполняется ТОЛЬКО для новых/изменённых значений: старые
     карточки открываются и пересохраняются без перепроверки (в реестрах
     могли остаться номера, введённые до включения проверки);
-  * save_card (новая карточка) отклоняет реквизит с неверной контрольной
-    цифрой для обоих форматов; окно редактирования проверяет только
-    изменённые поля (проверено кодом: previous=saved в save()).
+  * сохранение отклоняет реквизит с неверной контрольной цифрой для обоих
+    форматов (покрытие пути сохранения — на Qt-странице карточки:
+    test_counterparty_page_qt.test_save_card_checksum_error_blocks_store
+    и test_edit_dialog_checksum_skips_unchanged_requisites; Tk-слой удалён
+    в пост-M8, егоFakeApp-фикстуры удалены вместе с ним).
 
-Тесты идут без Tk: валидаторы — чистые функции, путь сохранения — на
-фейковом приложении counterparty_controller.
+Валидаторы и checksum_errors — чистые функции services.py (общее ядро
+обеих сборок): тесты идут без Tk и без Qt.
 """
 from __future__ import annotations
 
-import logging
 import sys
 from pathlib import Path
 
@@ -27,67 +28,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import counterparty_controller as cc
 import services
-import storage
 from document_builder import F
-
-
-# --------------------------------------------------------------------------- #
-#  Фикстуры и фейки (аналоги test_counterparty_controller, без Tk)
-# --------------------------------------------------------------------------- #
-@pytest.fixture()
-def appdata(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
-    return tmp_path / "appdata"
-
-
-@pytest.fixture()
-def store(appdata):
-    return storage.DataStore()
-
-
-class FakeVar:
-    def __init__(self, value=""):
-        self._value = value
-
-    def get(self):
-        return self._value
-
-    def set(self, value):
-        self._value = value
-
-
-class FakeEntry:
-    def __init__(self, value=""):
-        self._value = value
-        self.error_marks: list[bool] = []
-
-    def get(self):
-        return self._value
-
-    def set_error(self, on: bool):
-        self.error_marks.append(on)
-
-
-@pytest.fixture()
-def tk_vars(monkeypatch):
-    monkeypatch.setattr(cc.tk, "StringVar", FakeVar)
-
-
-@pytest.fixture()
-def ui_stub(monkeypatch):
-    state: dict = {"alerts": []}
-
-    def fake_alert(root, *args, **kwargs):
-        state["alerts"].append((args, kwargs))
-
-    monkeypatch.setattr(cc.ui, "alert", fake_alert)
-    return state
-
-
-# Карточка с валидными контрольными цифрами (общая с test_counterparty_controller).
-from test_counterparty_controller import OOO_CARD, seed_entries, FakeApp  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -181,38 +123,3 @@ def test_checksum_errors_ip_uses_ogrnip():
 
 def test_checksum_errors_empty_values_pass():
     assert services.checksum_errors({}, is_ip=False, previous=None) == {}
-
-
-# --------------------------------------------------------------------------- #
-#  Путь сохранения: save_card отклоняет неверную контрольную цифру
-# --------------------------------------------------------------------------- #
-def test_save_card_rejects_bad_checksum_inn(store, ui_stub, tk_vars):
-    app = FakeApp(store)
-    flow = app._counterparty_flow
-    card = dict(OOO_CARD)
-    card[F.INN] = "2540123456"  # контрольная цифра битая
-    seed_entries(app, "ooo", card)
-    flow.save_card()
-    assert not app.store.counterparties, "карточка с опечаткой не сохраняется"
-    alerts = [args for args, _ in ui_stub["alerts"]]
-    assert any("контрольной цифры" in text for alert in alerts for text in alert), \
-        "сообщение называет проблему"
-
-
-def test_save_card_rejects_bad_checksum_ogrn(store, ui_stub, tk_vars):
-    app = FakeApp(store)
-    flow = app._counterparty_flow
-    card = dict(OOO_CARD)
-    card[F.OGRN] = "1035001234567"  # контрольная цифра битая
-    seed_entries(app, "ooo", card)
-    flow.save_card()
-    assert not app.store.counterparties, "карточка с опечаткой в ОГРН не сохраняется"
-
-
-def test_save_card_accepts_valid_checksum(store, ui_stub):
-    app = FakeApp(store)
-    flow = app._counterparty_flow
-    seed_entries(app, "ooo", OOO_CARD)
-    flow.save_card()
-    assert len(app.store.counterparties) == 1, \
-        "корректные реквизиты сохраняются без вопросов"

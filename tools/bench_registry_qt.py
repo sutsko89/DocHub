@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""Замер реестра Tk (Treeview) vs Qt (QTableView) на одной машине (этап M5).
+"""Замер реестра Qt (QTableView) на одной машине (этап M5).
+
+Пост-M8: Tk-ветка (Treeview) удалена вместе с Tk-слоем; исторические
+цифры Tk-эталона 2.25.2 (7,6 мс @1k / 413 мс @50k на Windows) и попарные
+сравнения Tk↔Qt сохранены в отчёте M5. Скрипт мерит только Qt:
+QTableView + модель registry_core.
 
 Карточка TREE-1 / E-3: «первое отображение и прокрутка» на наборах
-1k / 10k / 50k, сравнение с цифрами 2.25.2 Treeview (7,6 мс @1k /
-413 мс @50k на Windows) и попарное сравнение Tk↔Qt на той же машине.
-Абсолютные значения Linux не подставляются в обещания эффекта — на
-Windows протокол снимается этим же скриптом (runbook M5).
+1k / 10k / 50k. Абсолютные значения Linux не подставляются в обещания
+эффекта — на Windows протокол снимается этим же скриптом (runbook M5).
 
 Измерения (одинаковые синтетические данные, одинаковый порядок):
 
 1. populate  — полная популяция N строк + первый проход раскладки
-               (Tk: insert + update_idletasks; Qt: reset модели +
-               processEvents с показанным виджетом);
+               (reset модели + processEvents с показанным виджетом);
 2. diff      — «Показать ещё»: диф-добавление 10 000 строк к базе 10 000;
 3. update100 — обновление значений 100 строк без пересоздания (R-04);
 4. scroll    — 20 тиков прокрутки до конца и назад.
 
 Запуск:
-    python3 tools/bench_registry_qt.py              # Tk+Qt (нужен дисплей/Xvfb)
-    python3 tools/bench_registry_qt.py --arms qt    # только Qt (offscreen)
+    python3 tools/bench_registry_qt.py              # Qt (нужен дисплей/Xvfb)
+    python3 tools/bench_registry_qt.py --ticks 5    # меньше тиков прокрутки
 """
 from __future__ import annotations
 
@@ -59,68 +61,6 @@ def make_rows(count: int) -> list:
             data={"kind": "party", "rec": rec},
         ))
     return rows
-
-
-def make_parties(count: int) -> list[dict]:
-    """Те же записи в виде rec (для Tk-ветки значений строк)."""
-    rows = make_rows(count)
-    return [row.data["rec"] for row in rows]
-
-
-# --------------------------------------------------------------------------- #
-#  Tk-ветка
-# --------------------------------------------------------------------------- #
-def bench_tk(count: int, ticks: int = 20) -> dict:
-    import tkinter as tk
-
-    import registry_tree
-
-    root = tk.Tk()
-    root.withdraw()
-    root.geometry("900x520+0+0")
-    widget = registry_tree.RegistryTree(
-        root, on_select=lambda *_a: None, on_activate=lambda *_a: None,
-        columns=rcore.PARTY_COLUMNS,
-    )
-    widget.pack(fill="both", expand=True)
-    rows = make_rows(count)
-
-    result = {}
-    start = time.perf_counter()
-    widget.populate(rows)
-    root.update_idletasks()
-    result["populate_ms"] = (time.perf_counter() - start) * 1000.0
-
-    # «Показать ещё»: диф-добавление к 10k ещё 10k.
-    if count == 10_000:
-        bigger = make_rows(20_000)
-        start = time.perf_counter()
-        widget.apply_diff(bigger)
-        root.update_idletasks()
-        result["diff_ms"] = (time.perf_counter() - start) * 1000.0
-
-    # Обновление 100 строк без пересоздания.
-    changed = [rcore.RowSpec(
-        iid=row.iid, values=(f"ООО Правка-{i}",) + row.values[1:],
-        tags=row.tags, dot=row.dot,
-    ) for i, row in enumerate(rows[:100])]
-    start = time.perf_counter()
-    widget.apply_diff(changed + make_rows(count)[100:])
-    root.update_idletasks()
-    result["update100_ms"] = (time.perf_counter() - start) * 1000.0
-
-    # Прокрутка: 20 тиков до конца/в начало.
-    samples = []
-    for i in range(ticks):
-        target = 1.0 if i % 2 == 0 else 0.0
-        start = time.perf_counter()
-        widget.tree.yview_moveto(target)
-        root.update_idletasks()
-        samples.append((time.perf_counter() - start) * 1000.0)
-    result["scroll_avg_ms"] = sum(samples) / len(samples)
-
-    root.destroy()
-    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -183,30 +123,24 @@ def bench_qt(count: int, ticks: int = 20) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--arms", default="tk,qt", help="tk,qt — какие ветки мерить")
     parser.add_argument("--ticks", type=int, default=20, help="тиков прокрутки")
     args = parser.parse_args()
-    arms = [arm.strip() for arm in args.arms.split(",") if arm.strip()]
 
     sizes = (1_000, 10_000, 50_000)
-    results: dict[str, dict] = {}
-    for arm in arms:
-        results[arm] = {}
-        for size in sizes:
-            results[arm][size] = bench_tk(size, args.ticks) if arm == "tk" \
-                else bench_qt(size, args.ticks)
+    results: dict[int, dict] = {}
+    for size in sizes:
+        results[size] = bench_qt(size, args.ticks)
 
-    print(f"Замер реестра (одна машина, одинаковые данные; тиков прокрутки: {args.ticks})")
-    print(f"{'набор':>8} | {'в arm':>4} | {'populate, мс':>12} | {'diff, мс':>9} | "
+    print(f"Замер реестра Qt (одна машина, одинаковые данные; тиков прокрутки: {args.ticks})")
+    print(f"{'набор':>8} | {'populate, мс':>12} | {'diff, мс':>9} | "
           f"{'update100, мс':>13} | {'scroll, мс':>10}")
-    for arm in arms:
-        for size in sizes:
-            r = results[arm][size]
-            print(f"{size:>8} | {arm:>4} | {r['populate_ms']:>12.1f} | "
-                  f"{r.get('diff_ms', float('nan')):>9.1f} | "
-                  f"{r['update100_ms']:>13.1f} | {r['scroll_avg_ms']:>10.2f}")
+    for size in sizes:
+        r = results[size]
+        print(f"{size:>8} | {r['populate_ms']:>12.1f} | "
+              f"{r.get('diff_ms', float('nan')):>9.1f} | "
+              f"{r['update100_ms']:>13.1f} | {r['scroll_avg_ms']:>10.2f}")
     print("\nПримечание: diff/update100 меряются на базе 10k (в прочих строках — прочерк).")
-    print("Windows-цифры снимаются этим же скриптом по runbook M5 (К-2).")
+    print("Исторические Tk-цифры и попарные сравнения — отчёт M5 (Tk-слой удалён пост-M8).")
     return 0
 
 

@@ -31,7 +31,7 @@ updater_controller.py (Tk) и updater_qt.py (Qt, этап M7): рабочий п
 
 Отключение проверки (приватность, offline-среды, тесты): переменная
 окружения ``EWDOCHUB_NO_UPDATE_CHECK=1`` — приоритетнее всех настроек;
-в tests/conftest.py и smoke_test.py она выставляется, поэтому тесты не
+в tests/conftest.py и smoke_qt.py она выставляется, поэтому тесты не
 обращаются в сеть. Пользовательский переключатель — настройка
 ``auto_update_check`` в settings.json (по умолчанию включено).
 """

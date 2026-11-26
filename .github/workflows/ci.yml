@@ -17,8 +17,8 @@ jobs:
   linux:
     name: Linux — pytest + smoke (Xvfb)
     runs-on: ubuntu-latest
-    # 30 мин (релизный прогон v2.29.0): pytest 1181 тестов + smoke Tk + smoke Qt
-    # не влезают в прежние 20 мин, рассчитанные на Tk-эру (855 тестов).
+    # 30 мин: пост-M8 (Tk-слой удалён) набор меньше, лимит оставлен без
+    # пересмотра до первого замера (pytest ~960 тестов + smoke_qt).
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (P2-14: пин по SHA)
@@ -36,9 +36,7 @@ jobs:
       - name: pytest (без интерфейса)
         run: python -m pytest tests/ --cov=storage --cov=document_importer
              --cov=document_builder --cov=services --cov-report=term-missing
-      - name: smoke_test.py (интерфейс под Xvfb)
-        run: xvfb-run -a -s "-screen 0 1280x800x24" python smoke_test.py
-      - name: smoke_qt.py (Qt-сборка под Xvfb, M7)
+      - name: smoke_qt.py (интерфейс под Xvfb)
         run: xvfb-run -a -s "-screen 0 1280x800x24" python smoke_qt.py
 
   windows:
@@ -46,7 +44,8 @@ jobs:
     runs-on: windows-latest
     # 150 мин (замер v2.29.0 на windows-latest): pytest ~74–105 мин (раннеры
     # варьируются; прогон CI 75 мин снял задание на лимите сразу после pytest),
-    # далее smoke Tk/Qt и контрольная сборка PyInstaller.
+    # далее smoke Qt и контрольная сборка PyInstaller. Пост-M8 Tk-шаги
+    # удалены — запас вырос, лимит оставлен до первого замера.
     timeout-minutes: 150
     env:
       PYTHONIOENCODING: utf-8
@@ -60,9 +59,7 @@ jobs:
         run: python -m pip install -r requirements.txt -r requirements-dev.txt
       - name: pytest (без интерфейса)
         run: python -m pytest tests/
-      - name: smoke_test.py (графическая сессия Windows, без Xvfb)
-        run: python smoke_test.py
-      - name: smoke_qt.py (графическая сессия Windows, M7)
+      - name: smoke_qt.py (графическая сессия Windows)
         run: python smoke_qt.py
       - name: Контрольная сборка Qt-версии (PyInstaller, M7)
         run: |

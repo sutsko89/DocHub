@@ -2,13 +2,13 @@
 #   python -m pip install -r requirements.txt -r requirements-dev.txt
 # Тесты идут без интерфейса: python -m pytest tests/
 # Полный smoke с интерфейсом — под Xvfb (Linux) или на Windows:
-#   xvfb-run -a python smoke_test.py
+#   xvfb-run -a python smoke_qt.py
 
 -r requirements.txt
 pytest>=8.0.0             # тестовый набор tests/
 pytest-cov>=5.0.0         # покрытие: storage/importer/services/document_builder
 pytest-qt>=4.2.0          # каркасные Qt-тесты (M2+): fixture qapp/qtbot, offscreen-платформа
-# Сборка дистрибутива (README: pyinstaller EWDochub.spec). Аудит 2.0.1:
+# Сборка дистрибутива (README: pyinstaller EWDochub_qt.spec). Аудит 2.0.1:
 # раньше pyinstaller отсутствовал в dev-зависимостях и команда из README
 # падала на чистой машине. Нужен только на Windows — там собирается exe.
 pyinstaller>=6.0.0; sys_platform == "win32"

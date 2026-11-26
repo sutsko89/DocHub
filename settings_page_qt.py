@@ -46,7 +46,16 @@ import services
 import shell_open
 import storage
 import updater
-from settings_controller import HOTKEY_HINTS
+
+# U14 (UX-A): карточка «Горячие клавиши» — перенесено из settings_controller
+# (Tk-слой удалён пост-M8); состав сочетаний дословно из 2.29.0.
+HOTKEY_HINTS: tuple[tuple[str, str], ...] = (
+    ("Ctrl+S · Ctrl+Enter", "— сохранить форму текущей страницы"),
+    ("Ctrl+N", "— новая карточка контрагента"),
+    ("Ctrl+F", "— фокус в поиск реестра (страница «Реестр»)"),
+    ("Delete", "— удалить выбранную запись реестра (страница «Реестр»)"),
+    ("Esc", "— отменить: закрыть диалог или окно без действия"),
+)
 
 
 class SettingsPageController:

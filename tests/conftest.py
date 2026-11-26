@@ -2,7 +2,8 @@
 
 Тесты идут без интерфейса: APPDATA изолируется в tmp-каталог, используются
 сервисный слой (services.py) и чистый конвейер печатных форм
-(document_builder.py). GUI не создаётся — Xvfb нужен только smoke_test.py.
+(document_builder.py). GUI не создаётся — Qt-тесты идут на offscreen-платформе,
+Xvfb нужен только smoke_qt.py.
 """
 from __future__ import annotations
 

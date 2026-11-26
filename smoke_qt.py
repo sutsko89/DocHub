@@ -15,9 +15,9 @@ services.save_document, защита несохранённых при закр�
 
 Профиль изолируется (APPDATA во временной папке), сеть отключается
 (EWDOCHUB_NO_UPDATE_CHECK=1), perf-лог включается для проверки событий
-startup.built/startup.ready. Формат вывода — как у smoke_test.py:
-построчные «ok:/FAIL:», сводка неудач в конце, код возврата — числу
-неудач (до 100).
+startup.built/startup.ready. Формат вывода — построчные
+«ok:/FAIL:», сводка неудач в конце, код возврата — числу
+неудач (до 100); формат унаследован от удалённого smoke_test.py (Tk).
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ os.environ["EWDOCHUB_PERF_LOG"] = "1"
 if sys.platform != "win32" and not os.environ.get("DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-# Windows-консоль может быть без полной поддержки кириллицы — как в smoke_test.
+# Windows-консоль может быть без полной поддержки кириллицы (замечание эпохи Tk).
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
@@ -119,7 +119,7 @@ class _SyncFactory:
 qt_app = QApplication.instance() or QApplication(sys.argv)
 
 # ---------- 1. Старт каркаса ----------
-check(app_common.APP_UI_FLAVOR == "tk", "app_common: флейвор Tk-сборки не изменён (M2 не трогает)")
+check(app_common.APP_UI_FLAVOR == "qt", "app_common: флейвор сборки — qt (Tk-слой удалён пост-M8)")
 check(mq.UI_FLAVOR == "qt", "каркас Qt: признак интерфейса qt")
 
 ctrl = mq.AppController(qt_app)
@@ -325,7 +325,11 @@ check(ctrl.spec_flow.totals_label.text() == "Позиций: 10 · Итого: 1
 # реального пользователя — профиль прогона, раздел Е).
 _docs_dir = os.path.join(os.environ["APPDATA"], "documents_smoke")
 os.makedirs(_docs_dir, exist_ok=True)
-ctrl.spec_flow.documents_dir = lambda: _docs_dir  # noqa: B010 — подмена прогона
+# Пост-M8 (объединение documents_dir): сохранение резолвит папку через
+# shell_open.documents_dir_for_save(app.settings) — зададим её настройкой,
+# тот же маршрут, что и страница «Настройки» (подмена атрибута потока
+# больше не является швом сохранения).
+ctrl.save_setting("documents_dir", _docs_dir)
 ctrl.spec_flow.number_entry.setText("1")
 qapp.processEvents()
 ctrl.spec_flow.flush_spec_preview()
@@ -527,9 +531,7 @@ check(int(_meta5.get("schema_version", "0")) == storage.SQLITE_SCHEMA_VERSION,
 
 # ---------- 15. Полный маршрут M6: договор → доп. соглашение → спецификация → импорт → корзина → сверка ----------
 # Сценарии Г #4, #5, #13, #14, #15, #16 одной цепочкой на живых страницах.
-# Папка документов — настройка профиля смоука (не «Документы» пользователя):
-# путь через save_setting — тот же маршрут, что на странице «Настройки».
-ctrl.save_setting("documents_dir", _docs_dir)
+# Папка документов — настройка профиля (задана в блоке CP1 выше).
 
 # --- Договор (Г #4): выбор по ИНН, сохранение, честное «сохранён», Word ---
 ctrl.select_page("contract")
@@ -603,7 +605,7 @@ check(len([d for d in ctrl.store.documents
       "M6/маршрут: вторая спецификация сохранена (маршрут полн)")
 
 # --- Импорт пакета (Г #13): U9-сводка, реестр, unknown, отчёт с «Открыть реестр» ---
-from docx import Document as _SmokeDoc  # noqa: E402 — как в smoke_test.py
+from docx import Document as _SmokeDoc  # noqa: E402
 import document_importer as _di  # noqa: E402
 import import_qt as _iq  # noqa: E402
 

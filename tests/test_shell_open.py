@@ -49,7 +49,7 @@ def test_for_save_returns_and_creates_custom_dir(documents_root, tmp_path):
 
 def test_for_save_custom_unavailable_raises_dialog_text(documents_root, tmp_path):
     blocker = tmp_path / "blocked-file"
-    blocker.write_text("файл, а не папка")
+    blocker.write_text("файл, а не папка", encoding="utf-8")
     with pytest.raises(OSError) as exc:
         shell_open.documents_dir_for_save(_settings(str(blocker)))
     text = str(exc.value)
@@ -66,7 +66,7 @@ def test_for_save_default_dir_created(documents_root):
 
 def test_for_save_default_unavailable_raises_honest_text(documents_root, tmp_path):
     blocker = documents_root / "EW.DocHub"
-    blocker.write_text("файл, а не папка")
+    blocker.write_text("файл, а не папка", encoding="utf-8")
     with pytest.raises(OSError) as exc:
         shell_open.documents_dir_for_save(_settings(""))
     text = str(exc.value)
@@ -85,7 +85,7 @@ def test_for_save_blank_custom_falls_back_to_default(documents_root):
 # --------------------------------------------------------------------------- #
 def test_for_import_custom_unavailable_raises_import_tail(documents_root, tmp_path):
     blocker = tmp_path / "blocked-file"
-    blocker.write_text("файл, а не папка")
+    blocker.write_text("файл, а не папка", encoding="utf-8")
     with pytest.raises(OSError) as exc:
         shell_open.documents_dir_for_import(_settings(str(blocker)))
     text = str(exc.value)
@@ -94,7 +94,7 @@ def test_for_import_custom_unavailable_raises_import_tail(documents_root, tmp_pa
 
 def test_for_import_swallows_default_error(documents_root, tmp_path):
     blocker = documents_root / "EW.DocHub"
-    blocker.write_text("файл, а не папка")
+    blocker.write_text("файл, а не папка", encoding="utf-8")
     result = shell_open.documents_dir_for_import(_settings(""))
     assert result == str(blocker)  # путь возвращён, импорт не прерван
 
@@ -109,14 +109,14 @@ def test_for_import_creates_default(documents_root):
 # --------------------------------------------------------------------------- #
 def test_background_custom_unavailable_raises_raw(documents_root, tmp_path):
     blocker = tmp_path / "blocked-file"
-    blocker.write_text("файл, а не папка")
+    blocker.write_text("файл, а не папка", encoding="utf-8")
     with pytest.raises(FileExistsError):  # сырой OSError, без текста диалога
         shell_open.documents_dir_background(_settings(str(blocker)))
 
 
 def test_background_default_unavailable_raises_raw(documents_root):
     blocker = documents_root / "EW.DocHub"
-    blocker.write_text("файл, а не папка")
+    blocker.write_text("файл, а не папка", encoding="utf-8")
     with pytest.raises(FileExistsError):
         shell_open.documents_dir_background(_settings(""))
 

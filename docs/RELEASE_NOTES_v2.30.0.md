@@ -47,6 +47,7 @@
 «неизвестный издатель» — «Подробнее → Выполнить в любом случае».
 Подробнее — CHANGELOG (запись 2.30.0).
 
-Проверки релиза: полный набор на Windows (offscreen) — 1121 passed /
-30 skipped / 0 failed, exit 0; контрольные прогоны Linux — registry 61/61,
-document+settings 51/51.
+Проверки релиза: полный набор pytest (681 тест) — 0 failed на
+Windows-раннере release-конвейера (678 passed / 3 skipped; зелёный pytest —
+обязательное условие публикации) и на Linux CI (681 passed / 0 skipped);
+контрольные прогоны registry 61/61, document+settings 51/51.

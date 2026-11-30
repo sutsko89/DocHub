@@ -27,18 +27,22 @@ Qt-сборка — единственная. Данные, печатные ф�
   со слоем); фикстуры `controller` (document/registry/settings) —
   изоляция `documents_known_folder` на tmp_path, массовая вставка
   10 001 контрагента одной транзакцией (R-01), teardown окон
-  close+deleteLater (без flush DeferredDelete — гейт Windows, exit 0).
+  close+deleteLater (без flush DeferredDelete — гейт Windows, exit 0);
+  blocker-файлы test_shell_open пишутся с encoding="utf-8"
+  (cp1252-раннер CI давал 6 failed — выпало на локали, а не в коде).
 * CI: таймауты ci.yml/release.yml подняты по фактическим замерам
-  Windows-раннеров (pytest 74–105 мин).
+  Windows-раннеров (pytest 74–105 мин); для smoke_qt под Xvfb в ci.yml
+  добавлен libxcb-cursor0 (плагин xcb Qt ≥ 6.5).
 
 ### Проверки
 
-* Windows, полный набор (offscreen): **1121 passed / 30 skipped /
-  0 failed, exit 0**; registry-файл 61/61. AV 0xC0000005 в финальном GC
+* Windows-раннер release-конвейера, полный набор (681 тест): **678 passed /
+  3 skipped / 0 failed** — зелёный pytest с exit 0 обязателен для публикации
+  релиза; registry-файл 61/61. AV 0xC0000005 в финальном GC
   pytest-процесса (диагностика 27–30.11) устранена правками тестовых
   фикстур; продуктовый код не менялся.
-* Linux (offscreen): registry 61/61, document+settings 51/51;
-  пакет тестовых правок накладывается на 79cd39f без конфликтов.
+* Linux CI (ubuntu-latest), полный набор: **681 passed / 0 failed**;
+  контрольные прогоны registry 61/61, document+settings 51/51.
 
 ## 2.29.0 — 2026-11-25 (миграция интерфейса Tk → PySide6: релиз Qt-сборки, этапы M0–M7)
 

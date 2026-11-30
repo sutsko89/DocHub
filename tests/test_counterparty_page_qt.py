@@ -51,7 +51,7 @@ import storage
 from document_builder import F
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QValidator
-from PySide6.QtWidgets import QDialog, QLineEdit
+from PySide6.QtWidgets import QDialog, QLineEdit, QPushButton
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -178,6 +178,26 @@ def test_counterparty_page_replaces_placeholder(controller):
     assert controller.pages["counterparty"] is flow.page
     assert controller.stack.indexOf(flow.page) >= 0
     assert flow.status_label is not None
+
+
+def test_save_affordance_not_duplicated(controller):
+    """Кнопка «Сохранить контрагента» одна — футерная, страница не дублирует.
+
+    Аффорданс сохранения даёт общий футер каркаса (FOOTER_SAVE_LABELS →
+    save_current_page); отдельной кнопки на самой странице быть не должно.
+    """
+    flow = controller.counterparty_flow
+    page_buttons = [
+        button.text() for button in flow.page.findChildren(QPushButton)
+        if "Сохранить контрагента" in button.text()
+    ]
+    assert page_buttons == [], "на странице нет отдельной кнопки сохранения"
+    controller.select_page("counterparty")
+    window_buttons = [
+        button for button in controller.window.findChildren(QPushButton)
+        if button.text().startswith("Сохранить контрагента")
+    ]
+    assert window_buttons == [controller.save_button]
 
 
 def test_page_fields_composition_tk_parity(controller):

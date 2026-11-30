@@ -35,8 +35,9 @@ Qt-перенос ``counterparty_controller.CounterpartyController`` (стран
 страница; в Tk уход на «Договор» — плейсхолдер до M6); кнопка
 «Редактировать карточку» на панели «Документ для» страницы «Спецификация»
 — временная точка входа в окно правки до M5 (реестр с панелью действий);
-футерная кнопка Tk «Сохранить контрагента (Ctrl+S)» заменена кнопкой на
-самой странице (U14-суффикс сохранён).
+сохранение — общей футерной кнопкой каркаса «Сохранить контрагента
+(Ctrl+S)» (U14-суффикс сохранён); отдельной кнопки на странице нет,
+чтобы не дублировать аффорданс.
 
 Состояние страницы — у контроллера (раздел Д плана); единый текущий
 контрагент — на каркасе (``current_party_id``). Каркас получает
@@ -442,15 +443,9 @@ class CounterpartyPageController:
         scroll.setWidget(holder)
         outer.addWidget(scroll, 1)
 
-        # Кнопка сохранения на странице (Tk-футер «Сохранить контрагента
-        # (Ctrl+S)», U14-суффикс); Ctrl+S ведёт каркас — save_current_page.
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        save_button = QPushButton("Сохранить контрагента (Ctrl+S)", page)
-        save_button.setProperty("variant", "primary")
-        save_button.clicked.connect(self.save_card)
-        footer.addWidget(save_button)
-        outer.addLayout(footer)
+        # Отдельной кнопки сохранения на странице нет: аффорданс — общая
+        # футерная кнопка каркаса (FOOTER_SAVE_LABELS + save_current_page),
+        # иначе «Сохранить контрагента» дублируется дважды.
 
         self._install_page()
 

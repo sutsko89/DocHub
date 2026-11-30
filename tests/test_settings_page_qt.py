@@ -76,6 +76,8 @@ def controller(qapp, appdata, stub_dialogs, monkeypatch, tmp_path):
     for flow in (ctrl.spec_flow, ctrl.contract_flow, ctrl.additional_flow):
         if getattr(flow, "preview_timer", None) is not None:
             flow.preview_timer.stop()
+    ctrl.window.close()
+    ctrl.window.deleteLater()
 
 
 # --------------------------------------------------------------------------- #

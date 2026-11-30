@@ -45,11 +45,12 @@ import main_qt
 import qt_dialogs
 import qt_theme
 import registry_core as rcore
+import shell_open
 import storage
 from document_builder import F
 from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QDialog, QLabel
 
 
 # --------------------------------------------------------------------------- #
@@ -81,7 +82,7 @@ def stub_dialogs(monkeypatch):
 
 
 @pytest.fixture()
-def controller(qapp, appdata, stub_dialogs):
+def controller(qapp, appdata, stub_dialogs, monkeypatch, tmp_path):
     """Каркас с живыми страницами CP1/M4/M5; окно и таймеры убираются после.
 
     Окно закрывается и удаляется с явным flush DeferredDelete: обычный
@@ -89,6 +90,7 @@ def controller(qapp, appdata, stub_dialogs):
     каркас оставлял живые виджеты, и время setup росло линейно по файлу
     (наблюдение M4, docs/qt-migration-stage-notes.md).
     """
+    monkeypatch.setattr(shell_open, "documents_known_folder", lambda: str(tmp_path))
     ctrl = main_qt.AppController(qapp)
     ctrl.window.show()
     qapp.processEvents()
@@ -869,9 +871,8 @@ def test_expiry_banner_lists_expired(controller):
     flow.refresh()
 
     banner_texts = [
-        flow._banners_layout.itemAt(i).widget().text()
-        for i in range(flow._banners_layout.count())
-        if flow._banners_layout.itemAt(i).widget() is not None
+        label.text()
+        for label in flow._registry_banners.findChildren(QLabel)
     ]
     assert any("Просрочено доп. соглашений: 1" in text for text in banner_texts), \
         "баннер сроков над списком (2.18.0)"
@@ -910,9 +911,15 @@ def test_apply_filter_cancels_pending_search(controller):
 # --------------------------------------------------------------------------- #
 #  Реальная база 10 001: порция, достижимая запись № 10 000, поиск № 5 000
 # --------------------------------------------------------------------------- #
-def test_registry_10k_portion_reach_and_search(qapp, appdata, stub_dialogs):
+def test_registry_10k_portion_reach_and_search(qapp, appdata, stub_dialogs,
+                                               monkeypatch, tmp_path):
     """Критерий M5 на реальном наборе: № 10 000 достижима «Показать ещё»,
     подпись «показаны все N», поиск находит № 5 000 независимо от порции."""
+    monkeypatch.setattr(
+        shell_open,
+        "documents_known_folder",
+        lambda: str(tmp_path),
+    )
     ctrl = main_qt.AppController(qapp)
     ctrl.window.show()
     qapp.processEvents()
@@ -920,7 +927,10 @@ def test_registry_10k_portion_reach_and_search(qapp, appdata, stub_dialogs):
         for i in range(10_001):
             ctrl.store.add_counterparty(
                 "ooo", {"ИНН": f"77010{i % 10}{i:07d}",
-                        "Сокращенное название компании": f"ООО Тест-{i}"})
+                        "Сокращенное название компании": f"ООО Тест-{i}"},
+                save=False)
+        # R-01: массовая подготовка тестовых данных одной транзакцией.
+        ctrl.store.save()
         flow = ctrl.registry_flow
         ctrl.select_page("registry")
         model = flow.table.model

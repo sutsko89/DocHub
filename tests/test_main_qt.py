@@ -44,7 +44,7 @@ import qt_theme
 import single_instance
 import storage
 from PySide6.QtCore import QCoreApplication, QEvent, QSize, Qt
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMessageBox, QVBoxLayout
 
 import main_qt  # noqa: E402 — после установки QT_QPA_PLATFORM
 
@@ -153,6 +153,28 @@ def test_footer_save_button_invokes_current_flow_save(controller):
     controller.select_page("registry")
     controller.save_button.click()  # кнопка скрыта — клик не проходит визуально
     assert calls == ["spec"]
+
+
+def test_footer_is_bottom_full_width_bar(controller):
+    """Регрессия UI: футер — нижняя полоса на всю ширину, а не правая колонка.
+
+    Раньше футер добавлялся в тот же QHBoxLayout, что навигация и стек
+    страниц, и занимал отдельную колонку справа — во всех разделах
+    оставалась пустая полоса. Теперь central — QVBoxLayout: сверху
+    горизонтальная рабочая область (панель разделов + страницы), снизу
+    футер во всю ширину окна.
+    """
+    central = controller.window.centralWidget()
+    root = central.layout()
+    assert isinstance(root, QVBoxLayout), "central — вертикальный каркас"
+    footer = central.findChild(QFrame, "footer")
+    assert footer is not None
+    assert root.indexOf(footer) >= 0, "футер — прямой элемент вертикального каркаса"
+    body = root.itemAt(0).layout()
+    assert isinstance(body, QHBoxLayout)
+    assert body.indexOf(footer) == -1, "футер не должен делить строку с навигацией"
+    assert body.indexOf(controller.nav) >= 0
+    assert body.indexOf(controller.stack) >= 0
 
 
 def test_placeholder_pages_announce_stage(controller):

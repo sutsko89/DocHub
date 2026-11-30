@@ -257,9 +257,18 @@ class AppController:
     def _build_body(self) -> None:
         central = QWidget(self.window)
         central.setObjectName("centralBody")
-        layout = QHBoxLayout(central)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        # Вертикально: сверху рабочая область (панель разделов + страницы),
+        # снизу футер во всю ширину окна. Раньше футер добавлялся в тот же
+        # QHBoxLayout, что и навигация со стеком, и занимал отдельную
+        # колонку справа — пустая полоса во всех разделах.
+        root_layout = QVBoxLayout(central)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
+
+        body_layout = QHBoxLayout()
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(0)
+        root_layout.addLayout(body_layout, 1)
 
         self.nav = QListWidget(central)
         self.nav.setObjectName("navPanel")
@@ -270,10 +279,10 @@ class AppController:
             item.setData(Qt.ItemDataRole.UserRole, key)
             self.nav.addItem(item)
         self.nav.currentItemChanged.connect(self._on_nav_changed)
-        layout.addWidget(self.nav)
+        body_layout.addWidget(self.nav)
 
         self.stack = QStackedWidget(central)
-        layout.addWidget(self.stack, 1)
+        body_layout.addWidget(self.stack, 1)
         self.pages: dict[str, QWidget] = {}
         for key, title, stage in NAV_PAGES:
             self.pages[key] = self._build_placeholder(title, stage)
@@ -282,6 +291,7 @@ class AppController:
         footer = QFrame(central)
         footer.setObjectName("footer")
         footer.setFixedHeight(48)
+        self.footer = footer
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(20, 8, 20, 8)
         self.status_label = QLabel(footer)
@@ -294,7 +304,7 @@ class AppController:
         self.save_button.clicked.connect(self.save_current_page)
         self.save_button.hide()
         footer_layout.addWidget(self.save_button)
-        layout.addWidget(footer)
+        root_layout.addWidget(footer)
 
         self.toast = QFrame(central)
         self.toast.setObjectName("toast")
@@ -695,7 +705,11 @@ class AppController:
         central = self.window.centralWidget()
         if central is not None:
             x = max(0, central.width() - self.toast.width() - 20)
-            y = max(0, central.height() - self.toast.height() - 20)
+            # Тост — над футером, а не поверх строки статуса (футер теперь
+            # нижняя полоса на всю ширину).
+            footer_height = self.footer.height() if getattr(
+                self, "footer", None) is not None else 0
+            y = max(0, central.height() - footer_height - self.toast.height() - 20)
             self.toast.move(x, y)
         self.toast.show()
         self.toast.raise_()

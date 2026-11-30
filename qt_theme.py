@@ -287,9 +287,16 @@ QPushButton[variant="primary"]:hover {{
 }}
 QPushButton[variant="segment"] {{
     padding: 5px 18px;
+}}
+QPushButton[variant="segment"][segment="first"] {{
     border-top-right-radius: 0;
     border-bottom-right-radius: 0;
     margin-right: -1px;
+}}
+QPushButton[variant="segment"][segment="last"] {{
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    margin-left: -1px;
 }}
 QPushButton[variant="segment"]:checked {{
     background: {c["sidebar_active"]};

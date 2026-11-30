@@ -279,9 +279,15 @@ class PartyFormBuilder:
         )
         if prefill:
             edit.setText(str(prefill))
+        # Узкая синяя кнопка (как «Сохранить»), а не на всю ширину карточки.
         button = QPushButton("Заполнить по ИНН", layout.parentWidget())
+        button.setProperty("variant", "primary")
+        button.setFixedWidth(180)
         button.clicked.connect(lambda _checked=False: on_dadata())
-        layout.addWidget(button)
+        button_row = QHBoxLayout()
+        button_row.addWidget(button)
+        button_row.addStretch(1)
+        layout.addLayout(button_row)
 
     # ------------------------------------------------------------------ #
     #  Сборка карточки
@@ -394,10 +400,15 @@ class CounterpartyPageController:
         self.type_buttons: dict[str, QAbstractButton] = {}
         group = QButtonGroup(page)
         group.setExclusive(True)
-        for label in TYPE_LABELS:
+        for index, label in enumerate(TYPE_LABELS):
             button = QPushButton(label, page)
             button.setCheckable(True)
             button.setProperty("variant", "segment")
+            # Крайние кнопки сегмента: скруглён только внешний край, чтобы
+            # пара выглядела цельной и текст не «обрезался» вплотную.
+            button.setProperty(
+                "segment", "first" if index == 0 else "last")
+            button.setMinimumWidth(120)
             button.clicked.connect(
                 lambda _checked=False, value=label: self.on_type_change(value)
             )

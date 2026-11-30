@@ -22,7 +22,6 @@ startup.built/startup.ready. Формат вывода — построчные
 from __future__ import annotations
 
 import json
-import faulthandler
 import os
 import sqlite3
 import sys
@@ -38,17 +37,11 @@ if sys.platform != "win32" and not os.environ.get("DISPLAY"):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 # Windows-консоль может быть без полной поддержки кириллицы (замечание эпохи Tk).
-# line_buffering — каждый ok:/FAIL: сразу уходит в stdout: на CI (Release
-# 46361768950 / CI 46361765362) блоковая буферизация на 8 КБ скрыла
-# реальное время зависания — строки дожимались в лог пачками.
+# line_buffering — каждый ok:/FAIL: сразу уходит в stdout: на CI блоковая
+# буферизация 8 КБ скрывала реальное время зависания (строки дожимались в
+# лог пачками — Release 46361768950 / CI 46361765362).
 sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
 sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-
-# Диагностический сторож: на windows-latest smoke дважды детерминированно
-# зависал ~50 мин в разделе M6 (после «поиск по ИНН подставил контрагента»).
-# Через 600 с сторож печатает стеки ВСЕХ потоков в stderr и завершает
-# процесс — лог шага покажет точное место зависания. Снять после локализации.
-faulthandler.dump_traceback_later(600, exit=True)
 
 import applog
 import app_common
@@ -133,6 +126,17 @@ check(app_common.APP_UI_FLAVOR == "qt", "app_common: флейвор сборки
 check(mq.UI_FLAVOR == "qt", "каркас Qt: признак интерфейса qt")
 
 ctrl = mq.AppController(qt_app)
+
+# Системный шелл отключён — как alert (раздел 4) и сеть (env-глушка выше).
+# Диагноз: os.startfile (shell_open.open_file_system:205) на windows-latest
+# зависает навсегда — ShellExecute ждёт DDE-клиента, а у раннера нет Word и
+# ассоциаций .docx; сохранение договора (M6) открывает файл системным
+# приложением (дамп faulthandler, diag 46373424231:
+# shell_open.py:205 ← main_qt.py:738 ← document_page_qt.py:639 ← smoke:565).
+# Smoke сам ShellExecute не проверяет — подмена на классе покрывает и
+# «перезапуск» ctrl2 (раздел 7). Локально (с Word) поведение не трогаем.
+mq.AppController.open_file = lambda self, file_path: True
+
 check(ctrl.window.windowTitle() == single_instance.WINDOW_TITLE,
       "каркас: заголовок окна совпадает с контрактом single_instance (FindWindow)")
 check(ctrl.nav.count() == len(mq.NAV_PAGES) == 6, "каркас: 6 разделов в панели")

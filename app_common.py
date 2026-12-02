@@ -45,7 +45,7 @@ from document_builder import (
     SPEC_APPENDIX_NUMBER, SPEC_VAT_RATE, digits_only, format_phone,
 )
 
-APP_VERSION = "2.31.0"
+APP_VERSION = "2.32.0"
 
 # Признак интерфейса сборки (план миграции, И.2). Пост-M8 (удаление Tk-слоя)
 # сборка одна — PySide6: значение "qt". В 2.28.2–2.29.0 здесь было "tk"

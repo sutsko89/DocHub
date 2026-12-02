@@ -17,7 +17,12 @@ ui_macos из Qt-каркаса нельзя (там tkinter/customtkinter). П�
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QPalette
+import os
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPalette
+
+import storage
 
 DEFAULT_THEME = "light"
 VALID_MODES = ("light", "dark")
@@ -120,6 +125,76 @@ def set_palette_color(palette: QPalette, role, mode: str, key: str) -> None:
     palette.setColor(role, QColor(color(mode, key)))
 
 
+# --------------------------------------------------------------------------- #
+#  Стрелка выпадающего списка (2.32.0): скруглённый шеврон вместо
+#  примитивного треугольника базового стиля (выглядел как кнопка Win95-98)
+# --------------------------------------------------------------------------- #
+_ARROW_SIZE = 18          # логический размер холста, px
+_ARROW_STROKE = 2.2       # толщина линии шеврона, px
+_ARROW_CACHE: dict[str, str] = {}
+
+
+def _chevron_image(color: str, dpr: int) -> QImage:
+    """Шеврон «вниз»: полилиния с круглыми стыками, прозрачный фон."""
+    size = _ARROW_SIZE * dpr
+    image = QImage(size, size, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    try:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(QColor(color))
+        pen.setWidthF(_ARROW_STROKE * dpr)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        k = float(dpr)
+        painter.drawPolyline([
+            QPointF(5.6 * k, 7.0 * k),
+            QPointF(9.0 * k, 10.4 * k),
+            QPointF(12.4 * k, 7.0 * k),
+        ])
+    finally:
+        painter.end()
+    return image
+
+
+def _combobox_arrow_asset(mode: str, accent: bool) -> str:
+    """Путь к PNG-шеврону темы (кэш профиля); "" — остаться без image.
+
+    Рисуется один раз на пару (режим, вариант) и сохраняется рядом с
+    профилем приложения (storage.data_dir()/cache): сборка самодостаточна,
+    внешних файлов не требуется. Сбой сохранения не фатален — QSS без
+    image оставляет примитивную стрелку базового стиля.
+    """
+    key = f"{mode}:{accent}"
+    cached = _ARROW_CACHE.get(key)
+    if cached and os.path.exists(cached):
+        return cached
+    arrow_color = color(mode, "accent" if accent else "text_secondary")
+    try:
+        cache_dir = os.path.join(storage.data_dir(), "cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        suffix = "_accent" if accent else ""
+        path = os.path.join(cache_dir, f"combobox_arrow_{mode}{suffix}.png")
+        if not _chevron_image(arrow_color, 1).save(path):
+            return ""
+        # @2x: Qt в QSS подхватывает файл с суффиксом @2x на 200%-м масштабе
+        if not _chevron_image(arrow_color, 2).save(
+                os.path.join(cache_dir, f"combobox_arrow_{mode}{suffix}@2x.png")):
+            pass  # 1x-версия уже записана — этого достаточно
+    except Exception:
+        return ""
+    _ARROW_CACHE[key] = path
+    return path
+
+
+def _qss_image(path: str) -> str:
+    """QSS-значение image: url с прямыми слэшами (Windows-путь) или none."""
+    if not path:
+        return "none"
+    return f"url({path.replace(os.sep, '/')})"
+
+
 def qss_for(mode: str) -> str:
     """Глобальный QSS каркаса: сайдбар, футер, кнопки, карточки, тост.
 
@@ -220,6 +295,25 @@ QLineEdit:focus, QComboBox:focus {{
 QLineEdit[errorState="true"], QComboBox[errorState="true"] {{
     border: 1px solid #D03050;
 }}
+QComboBox::drop-down {{
+    border: none;
+    width: 28px;
+}}
+QComboBox::down-arrow {{
+    image: {_qss_image(_combobox_arrow_asset(mode, False))};
+}}
+QComboBox::down-arrow:hover, QComboBox::down-arrow:on {{
+    image: {_qss_image(_combobox_arrow_asset(mode, True))};
+}}
+QComboBox QAbstractItemView {{
+    background: {c["card"]};
+    color: {c["text"]};
+    border: 1px solid {c["card_border"]};
+    border-radius: 8px;
+    selection-background-color: {c["sidebar_active"]};
+    selection-color: {c["text"]};
+    outline: none;
+}}
 QPlainTextEdit#previewText {{
     background: {c["card"]};
     color: {c["text"]};
@@ -234,6 +328,7 @@ QTableWidget, QTableView {{
     gridline-color: {c["hairline"]};
     selection-background-color: {c["sidebar_active"]};
     selection-color: {c["text"]};
+    outline: none;
 }}
 QHeaderView::section {{
     background: {c["chrome"]};

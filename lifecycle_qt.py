@@ -110,11 +110,13 @@ class LifecycleFlowQt:
     #  Реестр: экспорт и открытие документа
     # ------------------------------------------------------------------ #
     def export_document(self, rec: dict) -> None:
-        """Открывает документ из реестра (Tk-паритет export_document).
+        """Экспорт документа из реестра с выбором места сохранения.
 
-        Импортированные документы открываются как исходный файл; созданные
-        в программе — собираются из шаблона .docx (путь сохранения CP1).
+        Импортированные документы с сохранившимся файлом открываются как
+        исходный файл; созданные в программе — собираются из шаблона .docx
+        и сохраняются в выбранное пользователем место (путь сохранения CP1).
         Утерянный оригинал — явный выбор пользователя (п. 2.9).
+        Открытие без диалога сохранения — :meth:`open_document` (2.32.0).
         """
         app = self.app
         try:
@@ -124,44 +126,14 @@ class LifecycleFlowQt:
                 # «Неопознанные» не открываем системным открытием — папка.
                 app.show_in_folder(source)
                 return
+            if extra.get("imported") and source and os.path.exists(source):
+                app.open_file(source)
+                return
             if extra.get("imported"):
-                if source and os.path.exists(source):
-                    app.open_file(source)
-                    return
                 if not self._confirm_missing_source(rec, source):
                     return
                 # Пользователь разрешил пересобрать документ из шаблона.
-
-            kind_label = storage.KIND_LABELS.get(rec.get("kind"), "Документ")
-            party_rec = app.store.get_counterparty(rec.get("party_id"))
-            party_name = app.store.party_name(rec.get("party_id"))
-            number = rec.get("number") or "б/н"
-            default_filename = (
-                f"{kind_label} №{number} {services.safe_filename(party_name)}.docx"
-            )
-            party_dir = party_documents_dir(app, party_rec)
-            suggested = os.path.join(party_dir, default_filename)
-
-            file_path, _filter = QFileDialog.getSaveFileName(
-                app.window,
-                "Сохранить документ Word",
-                suggested,
-                "Документы Word (*.docx);;Все файлы (*.*)",
-            )
-            if not file_path:
-                return
-
-            doc = services.build_record_docx(rec, app.store)
-            services.save_docx_atomic(doc, file_path)
-            app.open_file(file_path)
-            if extra.get("imported"):
-                app.alert(
-                    app.window, "Документ собран из шаблона",
-                    "Оригинал импортированного документа не найден, поэтому "
-                    "документ собран из шаблона программы.\n\n"
-                    "Сверьте его с оригиналом перед отправкой контрагенту.",
-                    "warning",
-                )
+            self._build_and_export(rec)
         except Exception as exc:
             app.log.warning(
                 "Экспорт документа не удался: id=%s, %s",
@@ -169,6 +141,78 @@ class LifecycleFlowQt:
             )
             app.alert(
                 app.window, "Не удалось сохранить документ", str(exc), "error",
+            )
+
+    def open_document(self, rec: dict) -> None:
+        """Открывает документ из реестра напрямую (2.32.0, задача 6).
+
+        Двойной клик по документу в «Реестре»: файл, сохранённый программой
+        при создании записи (extra.source_file — путь транзакции п. 9.2),
+        или исходник импорта открывается в Word БЕЗ диалога «сохранить как».
+        Если файл не найден — честный фолбэк: для импорта диалог
+        «оригинал не найден» (п. 2.9), для созданных — прежний экспорт
+        с выбором места сохранения. Молчаливой подмены файла нет.
+        """
+        app = self.app
+        try:
+            extra = rec.get("extra") or {}
+            source = str(extra.get("source_file") or "")
+            if rec.get("kind") == storage.KIND_UNKNOWN:
+                # «Неопознанные» не открываем системным открытием — папка.
+                app.show_in_folder(source)
+                return
+            if source and os.path.exists(source):
+                app.open_file(source)
+                return
+            if extra.get("imported"):
+                if not self._confirm_missing_source(rec, source):
+                    return
+                # Пользователь разрешил пересобрать документ из шаблона.
+            # Файл не найден, а путь в записи не сохранён (документы,
+            # созданные до 2.32.0) — прежний экспорт с выбором места.
+            self._build_and_export(rec)
+        except Exception as exc:
+            app.log.warning(
+                "Открытие документа не удалось: id=%s, %s",
+                rec.get("id"), type(exc).__name__,
+            )
+            app.alert(
+                app.window, "Не удалось открыть документ", str(exc), "error",
+            )
+
+    def _build_and_export(self, rec: dict) -> None:
+        """Сборка печатной формы и сохранение в выбранное место (CP1)."""
+        app = self.app
+        extra = rec.get("extra") or {}
+        kind_label = storage.KIND_LABELS.get(rec.get("kind"), "Документ")
+        party_rec = app.store.get_counterparty(rec.get("party_id"))
+        party_name = app.store.party_name(rec.get("party_id"))
+        number = rec.get("number") or "б/н"
+        default_filename = (
+            f"{kind_label} №{number} {services.safe_filename(party_name)}.docx"
+        )
+        party_dir = party_documents_dir(app, party_rec)
+        suggested = os.path.join(party_dir, default_filename)
+
+        file_path, _filter = QFileDialog.getSaveFileName(
+            app.window,
+            "Сохранить документ Word",
+            suggested,
+            "Документы Word (*.docx);;Все файлы (*.*)",
+        )
+        if not file_path:
+            return
+
+        doc = services.build_record_docx(rec, app.store)
+        services.save_docx_atomic(doc, file_path)
+        app.open_file(file_path)
+        if extra.get("imported"):
+            app.alert(
+                app.window, "Документ собран из шаблона",
+                "Оригинал импортированного документа не найден, поэтому "
+                "документ собран из шаблона программы.\n\n"
+                "Сверьте его с оригиналом перед отправкой контрагенту.",
+                "warning",
             )
 
     def _confirm_missing_source(self, rec: dict, source: str) -> bool:

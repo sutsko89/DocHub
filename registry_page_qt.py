@@ -20,13 +20,14 @@ M5), колонки «Контрагент · Тип · ИНН · ID · Адре
   идут дифом: строки, которых изменение не касается, не пересоздаются
   (критерий 5.1 — выделение и прокрутка сохраняются);
 * один клик только выделяет строку — действия на панели под списком;
-  повторный клик снимает выделение (click-toggle); клавиша Delete
-  удаляет выделенную запись, у записей корзины Delete не действует
-  (там выбор «Восстановить»/«Удалить навсегда» через панель);
+  повторный клик выделение НЕ снимает (2.32.0, задача 5: панель действий
+  не исчезает при медленном двойном клике); клавиша Delete удаляет
+  выделенную запись, у записей корзины Delete не действует (там выбор
+  «Восстановить»/«Удалить навсегда» через панель);
 * двойной клик по контрагенту — провал в его документы («← Назад» и
-  Escape возвращают), по документу — открыть в Word; Enter активирует
-  выделенную строку, стрелки двигают выделение без снятия, Ctrl+F —
-  фокус в поиск (U13);
+  Escape возвращают), по документу — открыть его файл в Word без диалога
+  сохранения (2.32.0, задача 6); Enter активирует выделенную строку,
+  стрелки двигают выделение, Ctrl+F — фокус в поиск (U13);
 * теги сроков «expired»/«soon» красят строку документа красным/амберным
   (те же цвета, что у Tk-строк; чтение текущей темы — живое, как у
   Tk-перекраски по слушателю темы).
@@ -255,11 +256,13 @@ class RegistryModelQt(QAbstractTableModel):
 
 
 class RegistryTableQt(QTableView):
-    """Список реестра: QTableView + выделение/toggle/активация (U13).
+    """Список реестра: QTableView + выделение/активация (U13).
 
-    События выделения — SET-семантика Tk (идемпотентны); снятие
-    выделения идёт только явным действием пользователя — повторным
-    кликом по выделенной строке (click-toggle, как у 2.18.0).
+    События выделения — SET-семантика Tk (идемпотентны). Снятие выделения
+    повторным кликом убрано (2.32.0, задача 5): клик только выделяет
+    строку — панель действий не «мигает» при медленном двойном клике;
+    двойной клик открывает запись. Выделение живёт до выбора другой
+    строки (скрытия нет — действия всегда доступны для выбранной записи).
     """
 
     NAV_KEYS = (
@@ -273,7 +276,6 @@ class RegistryTableQt(QTableView):
         self._on_activate = on_activate
         self._on_delete_key = on_delete_key
         self._key_nav = False
-        self._toggle_token = 0  # отмена click-toggle при двойном клике
         self._model = RegistryModelQt()
         self.setModel(self._model)
         self._setup_view()
@@ -388,46 +390,20 @@ class RegistryTableQt(QTableView):
         self._key_nav = False
         # Событие вида — SET-семантика (user=False): клик по новой строке
         # и эхо программной синхронизации обрабатываются одинаково;
-        # снятие выделения идёт только через click-toggle.
+        # снятие выделения повторным кликом убрано (2.32.0, задача 5).
         self._on_select(iid, key_nav, False)
 
     # ------------------------------------------------------------------ #
     #  Мышь и клавиатура
     # ------------------------------------------------------------------ #
-    def mousePressEvent(self, event) -> None:  # noqa: N802 — имя Qt
-        index = self.indexAt(event.position().toPoint())
-        token = None
-        if index.isValid() and event.button() == Qt.MouseButton.LeftButton \
-                and self.selectionModel().isRowSelected(
-                    index.row(), QModelIndex()):
-            # Повторный клик по выделенной строке — снять выделение после
-            # стандартной обработки (Tk after_idle-паритет, 2.18.0).
-            self._toggle_token += 1
-            token = self._toggle_token
-        super().mousePressEvent(event)
-        if token is not None \
-                and self.currentIndex().isValid() \
-                and self.currentIndex().row() == index.row():
-            QTimer.singleShot(0, lambda t=token: self._consume_click_toggle(t))
-
     def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802 — имя Qt
-        # Двойной клик по выделенной строке открывает запись, а не снимает
-        # выделение: отложенный toggle отменяется сменой токена (Tk-паритет).
-        self._toggle_token += 1
+        # Двойной клик открывает запись (2.32.0, задача 6); повторный
+        # клик выделение больше не снимает (2.32.0, задача 5) — панель
+        # действий не исчезает при медленном двойном клике.
         index = self.indexAt(event.position().toPoint())
         super().mouseDoubleClickEvent(event)
         if index.isValid():
             self._on_activate(self._model.rows[index.row()].iid)
-
-    def _consume_click_toggle(self, token: int) -> None:
-        """Отложенное снятие выделения повторным кликом (Tk-паритет)."""
-        if token != self._toggle_token:
-            return  # двойной клик/активация отменили отложенное снятие
-        if self.selected_iid() is not None:
-            self.set_selection(None)
-            # Явное действие пользователя — единственный путь снятия
-            # выделения: контроллер отличает его от эха (user=True).
-            self._on_select(None, False, True)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802 — имя Qt
         key = event.key()
@@ -768,11 +744,12 @@ class RegistryPageController:
                        user: bool = False) -> None:
         """Событие выделения таблицы (SET-семантика, идемпотентно).
 
-        События вида (клик по новой строке, стрелки, эхо программной
+        События вида (клик по строке, стрелки, эхо программной
         синхронизации) приходят с user=False и только устанавливают
-        состояние — повторное уведомление не меняет его. Снятие выделения
-        идёт только явным действием пользователя (повторный клик,
-        click-toggle вида): user=True и iid=None.
+        состояние — повторное уведомление не меняет его. Снятия выделения
+        в виде больше нет (2.32.0, задача 5): повторный клик не убирает
+        строку и панель действий; user=True и iid=None сохранены для
+        совместимости вызовов.
         """
         if iid is None:
             if not user:
@@ -807,7 +784,12 @@ class RegistryPageController:
             self.refresh_selection()
 
     def on_tree_activate(self, iid: str) -> None:
-        """Активация строки: двойной клик или Enter (U13)."""
+        """Активация строки: двойной клик или Enter (U13).
+
+        Документ (2.32.0, задача 6) — открывается напрямую
+        (lifecycle_qt.open_document): сохранённый файл записи открывается
+        в Word без диалога «сохранить как».
+        """
         if iid == SHOW_MORE_IID:
             self.show_more()
             return
@@ -818,16 +800,17 @@ class RegistryPageController:
         if data.get("kind") == "party":
             self.open_party_documents(data["rec"])
         elif data.get("kind") == "doc":
-            self.app.lifecycle_flow.export_document(data["rec"])
+            self.app.lifecycle_flow.open_document(data["rec"])
 
     def select_party(self, rec: dict) -> None:
-        """Программный выбор контрагента с toggle (Tk-паритет select_party)."""
-        if self._registry_selected_id == rec.get("id"):
-            self._registry_selected_id = None
-        else:
-            self._registry_selected_id = rec.get("id")
-            # Выбор из реестра переносится на страницы документов (п. 4.2).
-            self.app.set_current_party(rec)
+        """Программный выбор контрагента (Tk-паритет select_party).
+
+        Toggle убран вместе с click-toggle вида (2.32.0, задача 5):
+        повторный вызов с той же записью выделение сохраняет.
+        """
+        self._registry_selected_id = rec.get("id")
+        # Выбор из реестра переносится на страницы документов (п. 4.2).
+        self.app.set_current_party(rec)
         self._docs_selected_id = None
         if not self._registry_rows:
             # Страница ещё не отрисована (ленивый рендер) — рисуем целиком.
@@ -836,7 +819,7 @@ class RegistryPageController:
         self.refresh_selection()
 
     def _select_party_plain(self, rec: dict) -> None:
-        """Клик/стрелки (U13): выделить строку без toggle."""
+        """Клик/стрелки (U13): выделить строку."""
         self._registry_selected_id = rec.get("id")
         self._registry_selected_extra = None
         self._docs_selected_id = None
@@ -862,11 +845,11 @@ class RegistryPageController:
         self.refresh()
 
     def select_document(self, rec: dict) -> None:
-        """Программный выбор документа с toggle (Tk-паритет select_document)."""
-        if self._docs_selected_id == rec.get("id"):
-            self._docs_selected_id = None
-        else:
-            self._docs_selected_id = rec.get("id")
+        """Программный выбор документа (Tk-паритет select_document).
+
+        Toggle убран вместе с click-toggle вида (2.32.0, задача 5).
+        """
+        self._docs_selected_id = rec.get("id")
         if not self._docs_rows:
             # Вид документов ещё не отрисован — рисуем целиком.
             self.refresh()
@@ -874,7 +857,7 @@ class RegistryPageController:
         self.refresh_selection()
 
     def _select_document_plain(self, rec: dict) -> None:
-        """Клик/стрелки (U13): выделить документ без toggle."""
+        """Клик/стрелки (U13): выделить документ."""
         self._docs_selected_id = rec.get("id")
         self._registry_selected_extra = None
         self.refresh_selection()

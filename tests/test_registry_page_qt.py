@@ -790,30 +790,38 @@ def test_keyboard_delete_triggers_delete_selected(controller):
         "клавиша Delete удаляет выделенную запись (через подтверждение)"
 
 
-def test_click_toggle_clears_and_restores_selection(controller):
-    pid = add_party(controller, "ООО Тоггл", "7701234560")["id"]
-    # Вторая запись: клик делаем по строке 1 — полировка платформы
-    # (offscreen и «windows») сама ставит выделение/текущий индекс на
-    # строку 0 после reset() модели, под X11/Xvfb — нет. Строка 1 на
-    # любой платформе стартует чистой (релизный прогон v2.29.0, Windows).
+def test_repeated_click_keeps_selection_and_actions_visible(controller):
+    """2.32.0 (задача 5): повторный клик НЕ снимает выделение.
+
+    Медленный двойной клик (два клика с паузой) — панель действий
+    («Редактировать»/«Удалить» у контрагента, «Открыть Word»/«Удалить»
+    у документа) не исчезает. Раньше click-toggle снимал выделение,
+    и кнопки прятались.
+    """
     add_party(controller, "ООО Тоггл Второй", "7709999960")
+    add_party(controller, "ООО Тоггл", "7701234560")
     flow = controller.registry_flow
-    pid = flow.parties()[-1]["id"]  # строка 1 = вторая запись (порядок добавления)
+    pid = flow.parties()[-1]["id"]  # строка 1 = последняя запись
     controller.select_page("registry")
     controller.app.processEvents()
     model = flow.table.model
-    row_rect = flow.table.visualRect(model.index(1, 0))
+    center = flow.table.visualRect(model.index(1, 0)).center()
     viewport = flow.table.viewport()
-    center = row_rect.center()
 
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=center)
     controller.app.processEvents()
     assert flow._registry_selected_id == pid, "клик выделяет запись"
+    assert not flow._registry_action_btn1.isHidden(), "кнопки панели видны"
 
+    # Медленный двойной клик: два отдельных клика по той же строке
+    # (QTest.mouseClick — без Qt-интервала double-click).
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=center)
     controller.app.processEvents()
-    assert flow._registry_selected_id is None, \
-        "повторный клик снимает выделение (user=True)"
+    assert flow._registry_selected_id == pid, \
+        "повторный клик сохраняет выделение (2.32.0, задача 5)"
+    assert not flow._registry_action_btn1.isHidden(), \
+        "кнопки «Редактировать»/«Удалить» не исчезают"
+    assert not flow._registry_action_btn2.isHidden()
 
 
 def test_double_click_opens_and_keeps_selection(controller):
@@ -828,6 +836,83 @@ def test_double_click_opens_and_keeps_selection(controller):
     controller.app.processEvents()
 
     assert flow.is_drill_mode, "двойной клик проваливается в документы"
+
+
+def test_double_click_on_document_opens_saved_file(controller, tmp_path,
+                                                   monkeypatch):
+    """2.32.0 (задача 6): двойной клик по документу открывает его файл.
+
+    Раньше двойной клик предлагал «сохранить как» (export_document).
+    Теперь файл, записанный при сохранении (extra.source_file), открывается
+    напрямую — диалог выбора места не показывается.
+    """
+    from PySide6.QtWidgets import QFileDialog
+
+    pid = add_party(controller, "ООО Докклик", "7701234560")["id"]
+    saved = tmp_path / "Договор №516 ООО Докклик.docx"
+    saved.write_bytes(b"PK\x03\x04 stub")
+    controller.store.add_document(
+        storage.KIND_CONTRACT, pid, "516", "10 января 2026",
+        data={}, extra={"source_file": str(saved)}, text="",
+    )
+    flow = controller.registry_flow
+    flow.refresh()
+    flow.open_party_documents(controller.store.get_counterparty(pid))
+    controller.app.processEvents()
+    model = flow.table.model
+    doc_iid = model.order()[0]  # d:<id>
+    index = model.index(model.row_of(doc_iid), 0) if hasattr(
+        model, "row_of") else None
+    row_rect = flow.table.visualRect(
+        index if index is not None else model.index(0, 0))
+    viewport = flow.table.viewport()
+
+    opened: list[str] = []
+
+    def fail_dialog(*args, **kwargs):
+        raise AssertionError("диалог «сохранить как» при двойном клике")
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fail_dialog)
+    monkeypatch.setattr(flow.app, "open_file",
+                        lambda p: opened.append(p) or True)
+    QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton,
+                      pos=row_rect.center())
+    controller.app.processEvents()
+
+    assert opened == [str(saved)], \
+        "двойной клик открыл сохранённый файл без диалога"
+
+
+def test_double_click_on_document_without_file_falls_back_to_export(
+    controller, tmp_path, monkeypatch,
+):
+    """Фолбэк честный: у записи без файла — экспорт с выбором места.
+
+    Документы, созданные до 2.32.0 (путь не сохранён), ведут себя как
+    раньше: диалог «сохранить как», сборка из шаблона.
+    """
+    from PySide6.QtWidgets import QFileDialog
+
+    pid = add_party(controller, "ООО Фолбэк", "7701234560")["id"]
+    controller.store.add_document(
+        storage.KIND_CONTRACT, pid, "777", "10 января 2026",
+        data={}, extra={}, text="",
+    )
+    flow = controller.registry_flow
+    flow.refresh()
+    flow.open_party_documents(controller.store.get_counterparty(pid))
+    controller.app.processEvents()
+
+    dialogs: list = []
+    monkeypatch.setattr(
+        QFileDialog, "getSaveFileName",
+        lambda *a, **k: (dialogs.append(a) or ("", "")),
+    )
+    flow.app.lifecycle_flow.open_document(
+        flow.table.model.row(flow.table.model.order()[0]).data["rec"],
+    )
+    assert len(dialogs) == 1, \
+        "без сохранённого файла — прежний экспорт с выбором места"
 
 
 # --------------------------------------------------------------------------- #

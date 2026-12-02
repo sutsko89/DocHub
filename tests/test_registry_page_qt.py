@@ -883,13 +883,15 @@ def test_double_click_on_document_opens_saved_file(controller, tmp_path,
         "двойной клик открыл сохранённый файл без диалога"
 
 
-def test_double_click_on_document_without_file_falls_back_to_export(
+def test_double_click_on_document_without_file_rebuilds_and_opens(
     controller, tmp_path, monkeypatch,
 ):
-    """Фолбэк честный: у записи без файла — экспорт с выбором места.
+    """Фолбэк открывает документ, а не предлагает «сохранить как» (2.32.0).
 
-    Документы, созданные до 2.32.0 (путь не сохранён), ведут себя как
-    раньше: диалог «сохранить как», сборка из шаблона.
+    У записей, созданных до 2.32.0 (путь не сохранён), печатная форма
+    пересобирается из шаблона в папку контрагента (п. 9.2), путь пишется
+    в extra.source_file и файл открывается — диалог выбора места не
+    показывается (замечание пользователя: двойной клик должен открывать).
     """
     from PySide6.QtWidgets import QFileDialog
 
@@ -903,21 +905,65 @@ def test_double_click_on_document_without_file_falls_back_to_export(
     flow.open_party_documents(controller.store.get_counterparty(pid))
     controller.app.processEvents()
 
-    dialogs: list = []
-    monkeypatch.setattr(
-        QFileDialog, "getSaveFileName",
-        lambda *a, **k: (dialogs.append(a) or ("", "")),
-    )
-    flow.app.lifecycle_flow.open_document(
-        flow.table.model.row(flow.table.model.order()[0]).data["rec"],
-    )
-    assert len(dialogs) == 1, \
-        "без сохранённого файла — прежний экспорт с выбором места"
+    def fail_dialog(*args, **kwargs):
+        raise AssertionError("диалог «сохранить как» при открытии документа")
+
+    opened: list[str] = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", fail_dialog)
+    monkeypatch.setattr(flow.app, "open_file",
+                        lambda p: opened.append(p) or True)
+    rec = flow.table.model.row(flow.table.model.order()[0]).data["rec"]
+    flow.app.lifecycle_flow.open_document(rec)
+
+    assert len(opened) == 1, "документ открыт без диалога «сохранить как»"
+    path = opened[0]
+    assert os.path.exists(path), "пересобранный файл записан на диск"
+    expected_dir = str(tmp_path / "EW.DocHub" / "ООО Фолбэк")
+    assert os.path.dirname(path) == expected_dir, \
+        "пересборка — в папку контрагента (п. 9.2)"
+    assert rec["extra"].get("source_file") == path, \
+        "путь записан в объект записи (extra.source_file)"
+    # Путь пережил сохранение хранилища: свежий DataStore (ленивые записи,
+    # LAZY-1) читает extra точечным SELECT через document_body
+    fresh = storage.DataStore()
+    fresh_extra = fresh.document_body(rec["id"]).get("extra") or {}
+    assert fresh_extra.get("source_file") == path, \
+        "обратная запись source_file сохранена в базе"
 
 
 # --------------------------------------------------------------------------- #
 #  Теги сроков и баннер (2.18.0)
 # --------------------------------------------------------------------------- #
+def test_open_document_reads_source_file_from_lazy_record(
+    controller, tmp_path, monkeypatch,
+):
+    """После перезапуска запись ленивая (LAZY-1): source_file — из базы.
+
+    Лёгкая запись не несёт тела (extra дочитывается точечным SELECT):
+    если open_document читает rec.get("extra"), сохранённый при создании
+    путь после рестарта невидим — двойной клик ошибочно уходит в пересборку
+    вместо прямого открытия файла.
+    """
+    pid = add_party(controller, "ООО Лейзи", "7701234560")["id"]
+    saved = tmp_path / "Договор №518 ООО Лейзи.docx"
+    saved.write_bytes(b"PK\x03\x04 stub")
+    doc = controller.store.add_document(
+        storage.KIND_CONTRACT, pid, "518", "10 января 2026",
+        data={}, extra={"source_file": str(saved)}, text="",
+    )
+    # Лёгкая запись как после перезапуска: только лёгкие колонки, без тела
+    lazy = {key: value for key, value in doc.items()
+            if key not in ("text", "data", "extra")}
+
+    opened: list[str] = []
+    monkeypatch.setattr(controller, "open_file",
+                        lambda p: opened.append(p) or True)
+    controller.lifecycle_flow.open_document(lazy)
+
+    assert opened == [str(saved)], \
+        "source_file ленивой записи прочитан из базы — файл открыт напрямую"
+
+
 def _additional_doc(controller, party_id: str, until_iso: str) -> dict:
     return controller.store.add_document(
         storage.KIND_ADDITIONAL, party_id, "3", "01.10.2026",

@@ -1448,6 +1448,26 @@ class DataStore:
             and (include_deleted or not is_deleted(rec))
         ]
 
+    def update_document_extra(self, doc_id, extra: dict) -> bool:
+        """Заменяет extra активного документа и сохраняет (2.32.0).
+
+        Обратная запись ``source_file`` при пересборке печатной формы из
+        реестра (lifecycle_qt._rebuild_and_open): файл уже записан на диск
+        (порядок транзакции «файл → запись», п. 9.2), здесь только
+        фиксация пути. Тело ленивой записи дочитывается ДО замены extra
+        (LAZY-1): иначе сериализация dirty-строки перезапишет extra телом
+        из базы и путь будет потерян. False — записи нет; причина — в
+        ``last_error``.
+        """
+        rec = self.get_document(doc_id)
+        if rec is None:
+            self.last_error = "Запись документа не найдена."
+            return False
+        self._ensure_body(rec)
+        rec["extra"] = dict(extra or {})
+        self._mark_document_dirty(rec)
+        return self.save()
+
     def contracts_for(self, party_id) -> list[dict]:
         """Договоры контрагента в порядке создания (без корзины)."""
         return [

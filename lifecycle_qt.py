@@ -120,7 +120,8 @@ class LifecycleFlowQt:
         """
         app = self.app
         try:
-            extra = rec.get("extra") or {}
+            # Тело ленивое (LAZY-1) — см. комментарий в open_document.
+            extra = app.store.document_body(rec.get("id")).get("extra") or {}
             source = str(extra.get("source_file") or "")
             if rec.get("kind") == storage.KIND_UNKNOWN:
                 # «Неопознанные» не открываем системным открытием — папка.
@@ -149,13 +150,25 @@ class LifecycleFlowQt:
         Двойной клик по документу в «Реестре»: файл, сохранённый программой
         при создании записи (extra.source_file — путь транзакции п. 9.2),
         или исходник импорта открывается в Word БЕЗ диалога «сохранить как».
-        Если файл не найден — честный фолбэк: для импорта диалог
-        «оригинал не найден» (п. 2.9), для созданных — прежний экспорт
-        с выбором места сохранения. Молчаливой подмены файла нет.
+
+        У записи без сохранённого пути (документы, созданные до 2.32.0) или
+        с утерянным файлом печатная форма пересобирается из шаблона тем же
+        конвейером, что при сохранении, — файл записывается в папку
+        контрагента (п. 9.2), путь пишется в запись, документ открывается:
+        двойной клик всегда открывает, а не предлагает «сохранить как»
+        (замечание пользователя 2.32.0). Предохранитель «{{…}}» при
+        пересборке не применяется — документ открывается для просмотра,
+        незаполненные поля остаются видимыми. Молчаливой подмены файла нет:
+        у импортированных с утерянным оригиналом — прежний диалог «оригинал
+        не найден» (п. 2.9), пересборка — по явному выбору пользователя.
         """
         app = self.app
         try:
-            extra = rec.get("extra") or {}
+            # Тело записи ленивое (LAZY-1): extra читается через единый
+            # getter (точечный SELECT для записей после перезапуска) —
+            # иначе сохранённый при создании source_file после рестарта
+            # невидим, и открытие ошибочно уходит в пересборку/экспорт.
+            extra = app.store.document_body(rec.get("id")).get("extra") or {}
             source = str(extra.get("source_file") or "")
             if rec.get("kind") == storage.KIND_UNKNOWN:
                 # «Неопознанные» не открываем системным открытием — папка.
@@ -167,10 +180,14 @@ class LifecycleFlowQt:
             if extra.get("imported"):
                 if not self._confirm_missing_source(rec, source):
                     return
-                # Пользователь разрешил пересобрать документ из шаблона.
-            # Файл не найден, а путь в записи не сохранён (документы,
-            # созданные до 2.32.0) — прежний экспорт с выбором места.
-            self._build_and_export(rec)
+                # Пользователь разрешил пересобрать документ из шаблона:
+                # сбор копии в выбранное место — прежний явный экспорт.
+                self._build_and_export(rec)
+                return
+            # Путь в записи не сохранён (документы, созданные до 2.32.0)
+            # либо файл утерян: пересборка в папку контрагента и открытие
+            # без диалога — двойной клик всегда открывает (2.32.0).
+            self._rebuild_and_open(rec)
         except Exception as exc:
             app.log.warning(
                 "Открытие документа не удалось: id=%s, %s",
@@ -178,6 +195,39 @@ class LifecycleFlowQt:
             )
             app.alert(
                 app.window, "Не удалось открыть документ", str(exc), "error",
+            )
+
+    def _rebuild_and_open(self, rec: dict) -> None:
+        """Пересобирает печатную форму в папку контрагента и открывает.
+
+        Транзакция «файл → запись» (п. 9.2): сначала атомарная запись .docx
+        (services.build_record_docx + write_docx — тот же конвейер, что при
+        сохранении), затем путь в extra.source_file. При сбое записи
+        реестра файл остаётся (попадёт в сверку как файл вне реестра),
+        пользователь получает честное предупреждение — открытие не отменяется.
+        """
+        app = self.app
+        doc = services.build_record_docx(rec, app.store)
+        party_rec = app.store.get_counterparty(rec.get("party_id"))
+        party_dir = party_documents_dir(app, party_rec)
+        path = services.write_docx(doc, rec, app.store, party_dir)
+        if not isinstance(rec.get("extra"), dict):
+            rec["extra"] = {}
+        rec["extra"]["source_file"] = path
+        linked = app.store.update_document_extra(rec.get("id"), rec["extra"])
+        app.open_file(path)
+        if not linked:
+            app.log.warning(
+                "Путь пересобранного документа не сохранён: id=%s, %s",
+                rec.get("id"), app.store.last_error,
+            )
+            app.alert(
+                app.window, "Файл не привязан к записи",
+                "Документ собран и открыт, но сохранить путь в реестре не "
+                f"удалось: {app.store.last_error or 'ошибка записи'}.\n\n"
+                f"Файл: {path}\n\n"
+                "При следующем открытии документ будет собран заново.",
+                "warning",
             )
 
     def _build_and_export(self, rec: dict) -> None:

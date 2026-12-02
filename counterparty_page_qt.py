@@ -10,8 +10,10 @@ Qt-перенос ``counterparty_controller.CounterpartyController`` (стран
 
 Контракты, переносимые дословно из Tk:
 
-* состав полей и обязательность — без изменений (план M4 «не трогаем»);
-  у ИП фактический адрес повторяет юридический;
+* состав полей — без изменений (план M4 «не трогаем»); у ИП фактический
+  адрес повторяет юридический; обязательность пересмотрена 2.32.0 (задача
+  3): банковские реквизиты и контакты необязательны — печатная форма
+  пустые блоки пропускает;
 * сбой чтения поля не превращается в пустую строку (D4): обязательное —
   блокирует сохранение с явным сообщением; необязательное — явный выбор
   «Сохранить с прежними значениями» (DEF-1, молчаливой замены нет);
@@ -345,14 +347,18 @@ class PartyFormBuilder:
         self._add_field(layout, F.PHONE, F.PHONE, kind="phone", hint="Необязательно.")
 
         # -- Банк ---------------------------------------------------------- #
+        # Банковские реквизиты необязательны (2.32.0, задача 3): карточка
+        # сохраняется и без них; печатная форма пустой банковский блок
+        # пропускает целиком (document_builder.drop_empty_optional_lines).
+        # Формат введённых значений по-прежнему проверяется валидацией.
         self._section(layout, "Банковские реквизиты")
         self._add_field(layout, F.ACCOUNT, F.ACCOUNT, kind="digits", max_len=20,
-                        required=True, width=260)
+                        width=260, hint="Необязательно.")
         self._add_field(layout, F.CORR_ACCOUNT, F.CORR_ACCOUNT, kind="digits",
-                        max_len=20, required=True, width=260)
-        self._add_field(layout, F.BANK, F.BANK, required=True)
+                        max_len=20, width=260, hint="Необязательно.")
+        self._add_field(layout, F.BANK, F.BANK, hint="Необязательно.")
         self._add_field(layout, F.BIK, F.BIK, kind="digits", max_len=9,
-                        required=True, width=140)
+                        width=140, hint="Необязательно.")
 
         # Prefill оставшихся текстовых полей (правка: значения сохранённой
         # карточки; добавление — пусто).
@@ -673,8 +679,13 @@ class CounterpartyPageController:
         """Baseline страницы пересчитан (построение, после сохранения)."""
         self.baseline = self.form_signature()
 
-    def save(self) -> None:
-        """Точка входа Ctrl+S каркаса (Tk FORM_PAGES: save_card)."""
+    def save(self, open_after: bool = False) -> None:
+        """Точка входа Ctrl+S каркаса (Tk FORM_PAGES: save_card).
+
+        ``open_after`` каркасом передаётся всегда (2.32.0); карточка
+        контрагента печатную форму в Word не открывает — параметр
+        игнорируется, кнопка «Сохранить и открыть» на этой странице скрыта.
+        """
         self.save_card()
 
 

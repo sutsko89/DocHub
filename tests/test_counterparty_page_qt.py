@@ -357,6 +357,31 @@ def test_save_card_success_sets_current_party(controller, stub_dialogs):
     assert controller.current_page == "spec"
 
 
+def test_save_card_without_bank_and_contacts(controller, stub_dialogs):
+    """2.32.0 (задача 3): карточка без банка и контактов сохраняется.
+
+    Банковские реквизиты и контакты необязательны: валидация не требует
+    их, карточка уходит в реестр с пустыми полями, печатная форма такие
+    блоки пропускает (document_builder.drop_empty_optional_lines).
+    """
+    flow = controller.counterparty_flow
+    without_optional = {
+        key: value for key, value in OOO_CARD.items()
+        if key not in (F.EMAIL, F.PHONE, F.ACCOUNT, F.CORR_ACCOUNT,
+                       F.BANK, F.BIK)
+    }
+    fill_card(flow, "ooo", without_optional)
+    flow.save_card()
+    parties = controller.store.active_counterparties()
+    assert len(parties) == 1, "карточка сохранена без банка/контактов"
+    fields = parties[0]["fields"]
+    for key in (F.ACCOUNT, F.CORR_ACCOUNT, F.BANK, F.BIK, F.EMAIL, F.PHONE):
+        assert fields.get(key, "") == "", f"поле «{key}» пустое"
+    alerts = [a for a in stub_dialogs["alerts"]
+              if "Ошибки в данных" == str(a[1])]
+    assert alerts == [], "валидация не требует необязательных полей"
+
+
 def test_save_card_duplicate_inn_cancel(controller, stub_dialogs):
     save_stored_party(controller)
     controller.select_page("counterparty")

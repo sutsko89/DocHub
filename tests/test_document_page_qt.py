@@ -335,13 +335,15 @@ def test_save_contract_writes_file_and_record(controller, seeded_party,
                                               monkeypatch, tmp_path):
     """Сохранение договора: файл в папке контрагента + запись в реестре.
 
-    Честное «сохранён»: тост с путём, файл открыт в Word (сценарий Г #4).
-    Номер 517 — не как у seeded-договора (516), чтобы подтверждение повтора
-    не вмешивалось в сценарий.
+    2.32.0 (задача 4): «Сохранить» НЕ открывает Word — только честный
+    тост с путём; путь файла остаётся в записи (extra.source_file) —
+    из реестра документ открывается двойным кликом. Год (задача 2)
+    входит в дату записи и extra.
     """
     flow = controller.contract_flow
     flow.number_entry.setText("517")
     flow.day_entry.setText("10")
+    flow.year_combo.setCurrentText("2027")
     redirect_docs_dir(flow, tmp_path)
     opened: list[str] = []
     monkeypatch.setattr(flow.app, "open_file", lambda p: opened.append(p) or True)
@@ -352,14 +354,58 @@ def test_save_contract_writes_file_and_record(controller, seeded_party,
                  and d["number"] == "517"]
     assert len(contracts) == 1
     assert contracts[0]["extra"]["is_ip"] is False
+    assert contracts[0]["extra"]["year"] == "2027", "год сохранён в extra"
+    assert contracts[0]["date"] == "10 декабря 2027", \
+        "дата записи с годом (месяц по умолчанию — текущий)"
+    assert contracts[0]["data"][F.YEAR] == "2027", "год в data для печатной формы"
     files = list(tmp_path.rglob("*.docx"))
     assert len(files) == 1, "файл записан в папку документов"
-    assert opened == [str(files[0])], "файл сразу открывается в Word"
+    assert opened == [], "«Сохранить» не открывает Word (2.32.0, задача 4)"
+    assert contracts[0]["extra"]["source_file"] == str(files[0]), \
+        "путь файла в записи — двойной клик открывает без диалога"
     toast_text = controller.toast_label.text()
     assert "сохранён" in toast_text and "517" in toast_text
+    assert "открыт" not in toast_text, "тост без «и открыт»"
     assert controller._toast_path == str(files[0])
     # Базовая подпись сброшена — форма «чистая» после сохранения.
     assert not flow.is_form_dirty()
+
+
+def test_save_contract_and_open_opens_word(controller, seeded_party,
+                                           monkeypatch, tmp_path):
+    """Кнопка «Сохранить и открыть»: файл записан и открыт в Word (2.32.0)."""
+    flow = controller.contract_flow
+    flow.number_entry.setText("518")
+    flow.day_entry.setText("11")
+    redirect_docs_dir(flow, tmp_path)
+    opened: list[str] = []
+    monkeypatch.setattr(flow.app, "open_file", lambda p: opened.append(p) or True)
+    flow.save_contract(open_after=True)
+
+    files = list(tmp_path.rglob("*.docx"))
+    assert len(files) == 1
+    assert opened == [str(files[0])], "«Сохранить и открыть» открывает Word"
+    toast_text = controller.toast_label.text()
+    assert "сохранён и открыт" in toast_text
+
+
+def test_footer_save_and_open_button_dispatches_open_after(controller,
+                                                           seeded_party,
+                                                           monkeypatch,
+                                                           tmp_path):
+    """Футер: «Сохранить и открыть» зовёт save(open_after=True) (2.32.0)."""
+    flow = controller.contract_flow
+    flow.number_entry.setText("519")
+    flow.day_entry.setText("12")
+    redirect_docs_dir(flow, tmp_path)
+    monkeypatch.setattr(flow.app, "open_file", lambda p: True)
+    controller.select_page("contract")
+    assert not controller.save_and_open_button.isHidden(), \
+        "на странице договора кнопка «Сохранить и открыть» видна"
+    controller.save_and_open_button.click()
+    files = list(tmp_path.rglob("*.docx"))
+    assert len(files) == 1, "кнопка сохранила договор"
+    assert "сохранён и открыт" in controller.toast_label.text()
 
 
 def test_save_contract_duplicate_number_requires_confirmation(

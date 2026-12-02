@@ -104,17 +104,26 @@ NAV_PAGES = (
 TOAST_TIMEOUT_MS = 9000  # как в Tk-версии (main._notify)
 STORE_WARNING_DELAY_MS = 300  # алерт после построения окна, как в Tk
 
-# Кнопка футера: подпись зависит от открытой страницы (Tk _update_footer);
-# U14 — суффикс горячей клавиши на самой кнопке. На «Реестре» и «Настройках»
-# кнопка скрыта, как в Tk (pack_forget). Команда — общий диспетчер
-# save_current_page: тот же маршрут, что и Ctrl+S (сама карта «страница →
-# метод» в Tk и в Qt живёт в save_current_page — один источник).
+# Кнопки футера: подпись зависит от открытой страницы (Tk _update_footer);
+# U14 — суффикс горячей клавиши на самой кнопке. На «Реестре», «Настройках»
+# и «Контрагенте» кнопки скрыты, как в Tk (pack_forget). Команда — общий
+# диспетчер save_current_page: тот же маршрут, что и Ctrl+S (сама карта
+# «страница → метод» живёт в save_current_page — один источник).
+# 2.32.0 (задача 4): рядом с «Сохранить» — «Сохранить и открыть» на
+# страницах документов (договор/доп. соглашение/спецификация); обычная
+# «Сохранить» (и Ctrl+S) документ в Word больше не открывает — на карточке
+# контрагента кнопка открытия не нужна (Word там не участвует).
 FOOTER_SAVE_LABELS = {
     "counterparty": "Сохранить контрагента",
     "contract": "Сохранить договор",
     "additional": "Сохранить доп. соглашение",
     "spec": "Сохранить спецификацию",
 }
+
+# Страницы, где сохранённый документ — печатная форма в Word: у них есть
+# вторая кнопка «Сохранить и открыть».
+FOOTER_SAVE_OPEN_PAGES = ("contract", "additional", "spec")
+FOOTER_SAVE_OPEN_LABEL = "Сохранить и открыть"
 
 
 class MainWindow(QMainWindow):
@@ -297,13 +306,25 @@ class AppController:
         self.status_label = QLabel(footer)
         self.status_label.setObjectName("statusLabel")
         footer_layout.addWidget(self.status_label, 1)
-        # Футерная кнопка сохранения — хвост M3 (Tk _update_footer):
-        # на страницах документов видна, подпись переключается по странице.
+        # Футерные кнопки сохранения — хвост M3 (Tk _update_footer):
+        # на страницах документов видны, подпись переключается по странице.
         self.save_button = QPushButton(footer)
         self.save_button.setProperty("variant", "primary")
-        self.save_button.clicked.connect(self.save_current_page)
+        # lambda: сигнал clicked(bool) не попадает в параметр open_after.
+        self.save_button.clicked.connect(
+            lambda _checked=False: self.save_current_page()
+        )
         self.save_button.hide()
         footer_layout.addWidget(self.save_button)
+        # «Сохранить и открыть» (2.32.0, задача 4): пишет документ и сразу
+        # открывает его в Word; обычная «Сохранить»/Ctrl+S не открывают.
+        self.save_and_open_button = QPushButton(FOOTER_SAVE_OPEN_LABEL, footer)
+        self.save_and_open_button.setProperty("variant", "primary")
+        self.save_and_open_button.clicked.connect(
+            lambda _checked=False: self.save_current_page(open_after=True)
+        )
+        self.save_and_open_button.hide()
+        footer_layout.addWidget(self.save_and_open_button)
         root_layout.addWidget(footer)
 
         self.toast = QFrame(central)
@@ -450,13 +471,18 @@ class AppController:
             destructive=True,
         )
 
-    def save_current_page(self) -> None:
-        """Ctrl+S: сохранение формы текущей страницы (п. 4.4)."""
+    def save_current_page(self, open_after: bool = False) -> None:
+        """Ctrl+S: сохранение формы текущей страницы (п. 4.4).
+
+        ``open_after`` (2.32.0, задача 4): True — после сохранения файл
+        открывается в Word (кнопка «Сохранить и открыть»); по умолчанию
+        False — только сохранение, как Ctrl+S.
+        """
         flow = getattr(self, f"{self.current_page}_flow", None) \
             if self.current_page in ("spec", "counterparty", "contract", "additional") \
             else None
         if flow is not None:
-            flow.save()
+            flow.save(open_after=open_after)
 
     # ------------------------------------------------------------------ #
     #  Единый текущий контрагент (п. 4.2; Tk set_current_party)
@@ -656,14 +682,15 @@ class AppController:
         self.save_current_page()
 
     def _update_footer(self) -> None:
-        """Кнопка футера и её подпись зависят от открытой страницы.
+        """Кнопки футера и их подписи зависят от открытой страницы.
 
         Tk-паритет main._update_footer (хвост M3): подпись по карте
         FOOTER_SAVE_LABELS с U14-суффиксом «(Ctrl+S)»; на «Реестре» и
-        «Настройках» кнопка скрыта (Tk pack_forget). Команда — общий
-        диспетчер save_current_page: тот же маршрут, что и Ctrl+S.
-        Вызывается из обоих маршрутов смены страницы (_select_page и
-        select_page) и при построении каркаса.
+        «Настройках» кнопки скрыты (Tk pack_forget). 2.32.0 (задача 4):
+        на страницах документов рядом видна «Сохранить и открыть».
+        Команда — общий диспетчер save_current_page: тот же маршрут, что
+        и Ctrl+S. Вызывается из обоих маршрутов смены страницы
+        (_select_page и select_page) и при построении каркаса.
         """
         label = FOOTER_SAVE_LABELS.get(self.current_page)
         if label is None:
@@ -671,6 +698,10 @@ class AppController:
         else:
             self.save_button.setText(f"{label} (Ctrl+S)")
             self.save_button.show()
+        if self.current_page in FOOTER_SAVE_OPEN_PAGES:
+            self.save_and_open_button.show()
+        else:
+            self.save_and_open_button.hide()
         self.refresh_status()
 
     # ------------------------------------------------------------------ #

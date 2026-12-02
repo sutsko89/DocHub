@@ -17,8 +17,32 @@ from render_helpers import OOO_FIELDS, spec_rec, spec_total
 
 def test_empty_contract_lists_required_fields():
     errors = services.validate_contract_fields({}, is_ip=False)
-    for key in (F.NUMBER, F.DAY, F.MONTH, F.INN, F.LEGAL_ADDRESS, F.ACCOUNT):
+    for key in (F.NUMBER, F.DAY, F.MONTH, F.INN, F.LEGAL_ADDRESS):
         assert key in errors, f"поле «{key}» не помечено как обязательное"
+
+
+def test_contract_bank_fields_optional():
+    """Банковские реквизиты необязательны (2.32.0, задача 3).
+
+    Карточка контрагента может быть сохранена без банка; договор с такой
+    карточкой тоже создаётся — печатная форма пустой блок пропускает.
+    """
+    errors = services.validate_contract_fields({}, is_ip=False)
+    for key in (F.ACCOUNT, F.CORR_ACCOUNT, F.BANK, F.BIK, F.EMAIL, F.PHONE):
+        assert key not in errors, f"поле «{key}» не должно быть обязательным"
+
+
+def test_party_card_bank_fields_optional():
+    """Карточка без банковских реквизитов сохраняется (2.32.0, задача 3)."""
+    fields = {k: v for k, v in OOO_FIELDS.items()
+              if k not in (F.NUMBER, F.DAY, F.MONTH, F.ACCOUNT,
+                           F.CORR_ACCOUNT, F.BANK, F.BIK, F.EMAIL, F.PHONE)}
+    errors = services.validate_party_fields(fields, is_ip=False)
+    assert errors == {}, f"лишние ошибки без банка/контактов: {errors}"
+    # Частично заполненный банк: формат по-прежнему проверяется.
+    fields[F.ACCOUNT] = "4070281"
+    errors = services.validate_party_fields(fields, is_ip=False)
+    assert F.ACCOUNT in errors and "20" in errors[F.ACCOUNT]
 
 
 def test_ip_contract_requires_ogrnip_and_ip_name():

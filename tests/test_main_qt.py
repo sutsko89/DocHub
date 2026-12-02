@@ -113,10 +113,12 @@ def test_default_page_is_spec(controller):
 
 
 def test_footer_save_button_follows_page(controller):
-    """Хвост M3 (Tk _update_footer): подпись и видимость кнопки футера.
+    """Хвост M3 + 2.32.0 (задача 4): подписи и видимость кнопок футера.
 
     На страницах документов кнопка видна с U14-суффиксом «(Ctrl+S)» и
-    подписью по Tk-карте; на «Реестре» и «Настройках» скрыта (Tk
+    подписью по карте; у договора/доп. соглашения/спецификации рядом
+    видна «Сохранить и открыть» (у карточки контрагента её нет — Word
+    не участвует); на «Реестре» и «Настройках» обе скрыты (Tk
     pack_forget). Окно не показывается — проверяется программный флаг
     isHidden(), не экранный isVisible().
     """
@@ -134,25 +136,45 @@ def test_footer_save_button_follows_page(controller):
         assert controller.save_button.isHidden(), key
 
 
+def test_footer_save_and_open_button_visibility(controller):
+    """2.32.0 (задача 4): «Сохранить и открыть» — только на документах.
+
+    На договоре/доп. соглашении/спецификации кнопка видна рядом с
+    «Сохранить»; на карточке контрагента, реестре и настройках скрыта.
+    """
+    for key in ("contract", "additional", "spec"):
+        controller.select_page(key)
+        assert not controller.save_and_open_button.isHidden(), key
+        assert controller.save_and_open_button.text() == "Сохранить и открыть"
+    for key in ("counterparty", "registry", "settings"):
+        controller.select_page(key)
+        assert controller.save_and_open_button.isHidden(), key
+
+
 def test_footer_save_button_invokes_current_flow_save(controller):
     """Кнопка футера ведёт в общий диспетчер save_current_page.
 
     Маршрут клика = Ctrl+S: кнопка → save_current_page → flow.save()
     текущей страницы. Подменяется живой поток-заглушка (страницы M3+
-    в этом файле не устанавливаются — каркас с плейсхолдерами).
+    в этом файле не устанавливаются — каркас с плейсхолдерами). Сигнатура
+    заглушки — с параметрами: 2.32.0 диспетчер передаёт open_after.
     """
     calls = []
     controller.spec_flow = SimpleNamespace(
-        save=lambda: calls.append("spec"),
+        save=lambda *args, **kwargs: calls.append(("spec", kwargs)),
         is_form_dirty=lambda: False,
         on_page_open=lambda: None,
     )
     controller.select_page("spec")
     controller.save_button.click()
-    assert calls == ["spec"]
+    assert calls == [("spec", {})] or calls == [("spec", {"open_after": False})]
+    # «Сохранить и открыть» (2.32.0): open_after=True доходит до потока.
+    controller.save_and_open_button.click()
+    assert calls[-1] == ("spec", {"open_after": True})
     controller.select_page("registry")
-    controller.save_button.click()  # кнопка скрыта — клик не проходит визуально
-    assert calls == ["spec"]
+    controller.save_button.click()  # кнопки скрыты — клики не проходят
+    controller.save_and_open_button.click()
+    assert len(calls) == 2
 
 
 def test_footer_is_bottom_full_width_bar(controller):

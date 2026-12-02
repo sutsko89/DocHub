@@ -22,11 +22,11 @@ from docx import Document
 from document_builder import (
     F, PH, SPEC_APPENDIX_NUMBER, SPEC_VAT_RATE,
     amount_in_words_ru, amount_to_words_ru, build_replacements, digits_only,
-    docx_from_text, fill_spec_items, format_amount, format_date,
-    format_name_ip2, mark_spec_final_page, number_to_words_ru, parse_decimal,
-    prices_valid_until_default, replace_in_doc, spec_total,
-    spec_vat_amount, spec_vat_amount_from_items, unfilled_placeholders,
-    valid_until_parts,
+    docx_from_text, drop_empty_optional_lines, fill_spec_items, format_amount,
+    format_date, format_name_ip2, mark_spec_final_page, number_to_words_ru,
+    parse_decimal, prices_valid_until_default, replace_in_doc, spec_total,
+    spec_vat_amount, spec_vat_amount_from_items, template_year,
+    unfilled_placeholders, valid_until_parts,
 )
 
 MAX_PATH_LENGTH = 240
@@ -207,17 +207,21 @@ def checksum_errors(data: dict, is_ip: bool = False, previous: dict | None = Non
 REQUIRED_COMMON = (
     F.NUMBER, F.DAY, F.MONTH, F.INN,
     F.LEGAL_ADDRESS,
-    F.ACCOUNT, F.CORR_ACCOUNT, F.BANK, F.BIK,
 )
 REQUIRED_OOO = (
     F.FULL_NAME, F.SHORT_NAME,
     F.DIRECTOR, F.KPP, F.OGRN,
 )
 REQUIRED_IP = (F.IP_NAME, F.OGRNIP)
+# Банковские реквизиты и контакты необязательны (2.32.0, задача 3):
+# карточка контрагента сохраняется без них, печатная форма пустые блоки
+# пропускает (document_builder.drop_empty_optional_lines). Формат уже
+# введённых значений по-прежнему проверяется (validate_* ниже).
 REQUIRED_PARTY_COMMON = (
     F.INN, F.LEGAL_ADDRESS,
-    F.ACCOUNT, F.CORR_ACCOUNT, F.BANK, F.BIK,
 )
+
+
 def validate_contract_fields(data: dict, is_ip: bool = False) -> dict:
     """Возвращает словарь «поле -> текст ошибки» для inline-подсветки в интерфейсе."""
     errors: dict[str, str] = {}
@@ -408,6 +412,9 @@ def render_contract(data: dict, is_ip: bool) -> "Document":
     """Договор из шаблона: печатная форма сохраняется без искажений."""
     template_path = resource_path("dogovor_template_ip.docx" if is_ip else "dogovor_template.docx")
     doc = load_template_cached(template_path)
+    # Необязательные блоки (контакты/банк) с пустыми значениями — строки
+    # целиком исключаются (2.32.0, задача 3), до подстановки значений.
+    drop_empty_optional_lines(doc, data)
     replace_in_doc(doc, build_replacements(data, is_ip))
     return doc
 
@@ -424,6 +431,9 @@ def render_additional(data: dict, is_ip: bool, number: str,
     """
     template_path = resource_path("additional_agreement_ip.docx" if is_ip else "additional_agreement.docx")
     doc = load_template_cached(template_path)
+    # Необязательные блоки (контакты/банк) с пустыми значениями — строки
+    # целиком исключаются (2.32.0, задача 3), до подстановки значений.
+    drop_empty_optional_lines(doc, data)
     replacements = build_replacements(data, is_ip)
     replacements[PH.AGREEMENT_NUMBER] = number or "б/н"
     limit = digits_only(limit_display)
@@ -471,6 +481,9 @@ def render_spec(rec: dict, store, spec_settings: dict | None = None) -> "Documen
     doc = load_template_cached(template_path)
     data = dict(rec.get("data") or {})
     extra = rec.get("extra") or {}
+    # Необязательные блоки (контакты/банк) с пустыми значениями — строки
+    # целиком исключаются (2.32.0, задача 3), до подстановки значений.
+    drop_empty_optional_lines(doc, data)
     replacements = build_replacements(data, is_ip)
 
     if is_ip:
@@ -501,6 +514,9 @@ def render_spec(rec: dict, store, spec_settings: dict | None = None) -> "Documen
     )
     replacements[PH.DATE] = format_date(contract_data.get(F.DAY, ""))
     replacements[PH.MONTH] = contract_data.get(F.MONTH, "")
+    # Год даты договора-основания (2.32.0): из сохранённого поля договора,
+    # у записей до 2.32.0 — год прежнего шаблона (document_builder.template_year).
+    replacements[PH.YEAR] = template_year(contract_data.get(F.YEAR, ""))
 
     # Кол-во/цена в реестре хранятся числами (float/int) — переводим в Decimal.
     items = [
@@ -520,6 +536,9 @@ def render_spec(rec: dict, store, spec_settings: dict | None = None) -> "Documen
         PH.SPEC_NUMBER: rec.get("number") or "б/н",
         PH.SPEC_DAY: str(extra.get("spec_day", "")),
         PH.SPEC_MONTH: str(extra.get("spec_month", "")),
+        # Год даты спецификации (2.32.0): из extra записи, у старых записей —
+        # год прежнего шаблона (document_builder.template_year).
+        PH.SPEC_YEAR: template_year(extra.get("spec_year", "")),
         PH.PRICES_VALID_UNTIL: prices_valid_until_default(),
         PH.TOTAL: format_amount(total),
         PH.TOTAL_IN_WORDS: amount_in_words_ru(total) if total else "",
@@ -640,6 +659,12 @@ def save_document(store, draft: dict, docs_dir: str) -> dict:
         )
         return {"ok": False, "path": None, "record": None,
                 "error": f"Не удалось записать файл документа: {exc}"}
+    # Путь сохранённого файла — в записи (как у импортированных): реестр
+    # открывает документ двойным кликом напрямую из этого файла (2.32.0,
+    # задача 6). Кладётся в extra ДО add_document — запись уходит на диск
+    # уже с путём (после add_document мутировать поздно: save уже прошёл).
+    if path:
+        draft.setdefault("extra", {})["source_file"] = path
     rec_doc = store.add_document(
         draft["kind"], draft["party_id"], draft["number"], draft.get("date", ""),
         data=draft.get("data") or {}, extra=draft.get("extra") or {},

@@ -26,7 +26,9 @@ Qt-перенос ``document_page_controller.DocumentPageController`` и сце�
   добавлена» либо имя остаточного файла; подтверждение повтора номера
   у того же контрагента (п. 4.1);
 * после сохранения: реестр обновляется, статус, тост «…сохранён» с
-  «Открыть файл»/«Показать в папке», файл сразу открывается в Word.
+  «Открыть файл»/«Показать в папке»; Word больше не открывается сам —
+  документ открывает кнопка «Сохранить и открыть» (2.32.0, задача 4)
+  или двойной клик в реестре.
 
 Отличия от Tk-сборки (зафиксированы в docs/qt-migration-stage-notes.md):
 виджеты Qt; курсор при переформатировании лимита восстанавливается
@@ -73,6 +75,19 @@ PAGE_LABELS = {
     "spec": "Спецификация",
     "counterparty": "Карточка контрагента",
 }
+
+# Диапазон выбора года даты договора/спецификации (2.32.0, задача 2):
+# от 5 лет назад (задним числом) до 10 лет вперёд от текущего года.
+YEAR_RANGE_BACK = 5
+YEAR_RANGE_FORWARD = 10
+
+
+def year_choices() -> list[str]:
+    """Список годов для выпадающего списка (текущий год — по умолчанию)."""
+    current = datetime.now().year
+    return [str(year) for year in range(
+        current - YEAR_RANGE_BACK, current + YEAR_RANGE_FORWARD + 1,
+    )]
 
 
 class _DocPageBaseQt:
@@ -457,8 +472,10 @@ class ContractPageQt(_DocPageBaseQt):
     page_key = "contract"
     page_title = "Договор поставки"
     page_subtitle = (
-        "Выберите контрагента, укажите номер и дату. «Сохранить договор» "
-        "запишет его в реестр и сразу откроет готовый документ в Word."
+        "Выберите контрагента, укажите номер и дату. «Сохранить» запишет его "
+        "в реестр без открытия Word; «Сохранить и открыть» — запишет и сразу "
+        "откроет готовый документ в Word. Документ всегда можно открыть "
+        "двойным кликом в реестре."
     )
 
     def __init__(self, app) -> None:
@@ -496,11 +513,17 @@ class ContractPageQt(_DocPageBaseQt):
         self.month_combo = QComboBox(card_doc)
         self.month_combo.addItems(list(MONTHS_GENITIVE))
         self.month_combo.setCurrentText(MONTHS_GENITIVE[datetime.now().month - 1])
+        # Выбор года (2.32.0, задача 2): раньше год был вшит в шаблон —
+        # выбрать можно было только день и месяц.
+        self.year_combo = QComboBox(card_doc)
+        self.year_combo.addItems(year_choices())
+        self.year_combo.setCurrentText(str(datetime.now().year))
         today_button = QPushButton("Сегодня", card_doc)
         today_button.clicked.connect(self._fill_today)
         date_row.addWidget(self.day_entry)
         date_row.addWidget(QLabel("число", card_doc))
         date_row.addWidget(self.month_combo, 1)
+        date_row.addWidget(self.year_combo)
         date_row.addWidget(today_button)
         card_doc.grid.addWidget(date_label)
         card_doc.grid.addLayout(date_row)
@@ -508,18 +531,18 @@ class ContractPageQt(_DocPageBaseQt):
 
         for entry in (self.number_entry, self.day_entry):
             entry.textChanged.connect(lambda _t: self.preview_deferred())
-        self.month_combo.currentTextChanged.connect(
-            lambda _t: self.preview_deferred()
-        )
+        for combo in (self.month_combo, self.year_combo):
+            combo.currentTextChanged.connect(lambda _t: self.preview_deferred())
 
         self.refresh_parties(keep_selection=False)
         self.render_preview()
 
     def _fill_today(self) -> None:
-        """Кнопка «Сегодня»: день и месяц текущей даты (Tk _fill_date)."""
+        """Кнопка «Сегодня»: день, месяц и год текущей даты (Tk _fill_date)."""
         today = datetime.now()
         self.day_entry.setText(str(today.day))
         self.month_combo.setCurrentText(MONTHS_GENITIVE[today.month - 1])
+        self.year_combo.setCurrentText(str(today.year))
 
     def set_number_error(self, message: str) -> None:
         """Подсветка ошибки поля номера (Tk-паритет п. 4.4)."""
@@ -561,6 +584,7 @@ class ContractPageQt(_DocPageBaseQt):
         data[F.NUMBER] = self.number_entry.text().strip()
         data[F.DAY] = self.day_entry.text().strip()
         data[F.MONTH] = self.month_combo.currentText().strip()
+        data[F.YEAR] = self.year_combo.currentText().strip()
         is_ip = rec.get("type") == "ip"
         try:
             doc = services.render_contract(data, is_ip)
@@ -574,12 +598,22 @@ class ContractPageQt(_DocPageBaseQt):
     # ------------------------------------------------------------------ #
     #  Сохранение (п. 4.1, 9.2) — Tk save_contract
     # ------------------------------------------------------------------ #
-    def save(self) -> None:
-        """Точка входа Ctrl+S каркаса (Tk: save_current_page → save_contract)."""
-        self.save_contract()
+    def save(self, open_after: bool = False) -> None:
+        """Точка входа Ctrl+S каркаса (Tk: save_current_page → save_contract).
 
-    def save_contract(self) -> None:
-        """Сохранение договора — Tk-паритет document_save_controller."""
+        ``open_after`` — кнопка «Сохранить и открыть» (2.32.0, задача 4):
+        Ctrl+S и обычная «Сохранить» документ в Word не открывают.
+        """
+        self.save_contract(open_after=open_after)
+
+    def save_contract(self, open_after: bool = False) -> None:
+        """Сохранение договора — Tk-паритет document_save_controller.
+
+        ``open_after`` (2.32.0, задача 4): True — файл сразу открывается
+        в Word; по умолчанию False — «Сохранить» только записывает документ
+        (открыть можно двойным кликом в реестре или кнопкой «Сохранить
+        и открыть»).
+        """
         app = self.app
         try:
             rec = self.selected_party()
@@ -593,6 +627,7 @@ class ContractPageQt(_DocPageBaseQt):
             data[F.NUMBER] = self.number_entry.text().strip()
             data[F.DAY] = self.day_entry.text().strip()
             data[F.MONTH] = self.month_combo.currentText().strip()
+            data[F.YEAR] = self.year_combo.currentText().strip()
             is_ip = rec.get("type") == "ip"
 
             errors = services.validate_contract_fields(data, is_ip)
@@ -611,12 +646,15 @@ class ContractPageQt(_DocPageBaseQt):
                 )
                 return
 
-            date_text = f"{data[F.DAY]} {data[F.MONTH]}".strip()
+            date_text = f"{data[F.DAY]} {data[F.MONTH]} {data[F.YEAR]}".strip()
             if not self.confirm_document_duplicate(
                 rec["id"], storage.KIND_CONTRACT, data[F.NUMBER], date_text
             ):
                 return
-            extra = {"day": data[F.DAY], "month": data[F.MONTH], "is_ip": is_ip}
+            extra = {
+                "day": data[F.DAY], "month": data[F.MONTH],
+                "year": data[F.YEAR], "is_ip": is_ip,
+            }
             draft = {
                 "kind": storage.KIND_CONTRACT,
                 "party_id": rec["id"],
@@ -636,7 +674,7 @@ class ContractPageQt(_DocPageBaseQt):
             if getattr(app, "registry_flow", None) is not None:
                 app.registry_flow.refresh()
             app.refresh_status()
-            opened = app.open_file(path)
+            opened = app.open_file(path) if open_after else False
             app.notify(
                 f"Договор № {data[F.NUMBER]} от {date_text} для "
                 f"{storage.display_name(rec)} сохранён"
@@ -657,6 +695,7 @@ class ContractPageQt(_DocPageBaseQt):
                 self.number_entry.text(),
                 self.day_entry.text(),
                 self.month_combo.currentText(),
+                self.year_combo.currentText(),
             )
         except Exception as exc:
             self.log.warning(
@@ -672,7 +711,8 @@ class AdditionalPageQt(_DocPageBaseQt):
     page_title = "Доп. соглашение"
     page_subtitle = (
         "Выберите контрагента и договор-основание. «Сохранить» запишет "
-        "документ в реестр и сразу откроет его в Word."
+        "документ в реестр без открытия Word; «Сохранить и открыть» — "
+        "запишет и сразу откроет его в Word."
     )
 
     def __init__(self, app) -> None:
@@ -955,12 +995,19 @@ class AdditionalPageQt(_DocPageBaseQt):
     # ------------------------------------------------------------------ #
     #  Сохранение (п. 4.1, 9.2) — Tk save_additional
     # ------------------------------------------------------------------ #
-    def save(self) -> None:
-        """Точка входа Ctrl+S каркаса (Tk: save_current_page → save_additional)."""
-        self.save_additional()
+    def save(self, open_after: bool = False) -> None:
+        """Точка входа Ctrl+S каркаса (Tk: save_current_page → save_additional).
 
-    def save_additional(self) -> None:
-        """Сохранение доп. соглашения — Tk-паритет document_save_controller."""
+        ``open_after`` — кнопка «Сохранить и открыть» (2.32.0, задача 4).
+        """
+        self.save_additional(open_after=open_after)
+
+    def save_additional(self, open_after: bool = False) -> None:
+        """Сохранение доп. соглашения — Tk-паритет document_save_controller.
+
+        ``open_after`` (2.32.0, задача 4): True — файл сразу открывается
+        в Word; по умолчанию False — только запись в реестр и на диск.
+        """
         app = self.app
         try:
             party = self.selected_party()
@@ -1046,7 +1093,7 @@ class AdditionalPageQt(_DocPageBaseQt):
             if getattr(app, "registry_flow", None) is not None:
                 app.registry_flow.refresh()
             app.refresh_status()
-            opened = app.open_file(path)
+            opened = app.open_file(path) if open_after else False
             app.notify(
                 f"Доп. соглашение № {number} к договору № "
                 f"{contract_number or 'б/н'} сохранено"

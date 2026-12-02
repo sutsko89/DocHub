@@ -12,11 +12,12 @@ import pytest
 from docx import Document
 
 from document_builder import (
-    F, PH, amount_in_words_ru, amount_to_words_ru, build_replacements,
-    digits_only, docx_from_text, docx_to_text, fill_spec_items,
-    format_amount, format_date, format_phone, number_to_words_ru,
-    parse_decimal, prices_valid_until_default, replace_in_paragraph,
-    spec_line_total, spec_total, spec_vat_amount, spec_vat_amount_from_items,
+    F, PH, LEGACY_TEMPLATE_YEAR, amount_in_words_ru, amount_to_words_ru,
+    build_replacements, digits_only, docx_from_text, docx_to_text,
+    drop_empty_optional_lines, fill_spec_items, format_amount, format_date,
+    format_phone, number_to_words_ru, parse_decimal,
+    prices_valid_until_default, replace_in_paragraph, spec_line_total,
+    spec_total, spec_vat_amount, spec_vat_amount_from_items, template_year,
     unfilled_placeholders,
 )
 
@@ -246,3 +247,77 @@ def test_unfilled_placeholders_clean_document_is_empty():
     doc = Document()
     doc.add_paragraph("Договор № 516 готов")
     assert unfilled_placeholders(doc) == []
+
+
+# ---------- Пропуск пустых контактов/банка (2.32.0, задача 3) ----------
+
+def _requisites_doc() -> Document:
+    """Мини-шаблон с блоками покупателя, как в реальных шаблонах .docx.
+
+    Каждая строка реквизитов — отдельный абзац ячейки (как в настоящих
+    шаблонах: cell.text возвращает абзацы, разделённые \n).
+    """
+    doc = Document()
+    doc.add_paragraph(f"ИНН {PH.INN} / КПП {PH.KPP}")
+    table = doc.add_table(rows=1, cols=1)
+    cell = table.rows[0].cells[0]
+    lines = (
+        "ПОКУПАТЕЛЬ",
+        f"E-mail: {PH.EMAIL}",
+        f"Тел.: {PH.PHONE}",
+        f"р/счет № {PH.ACCOUNT} в {PH.BANK}",
+        f"к/счет № {PH.CORR_ACCOUNT}",
+        f"БИК {PH.BIK}",
+        f"Юридический адрес: {PH.LEGAL_ADDRESS}",
+    )
+    cell.paragraphs[0].text = lines[0]
+    for line in lines[1:]:
+        cell.add_paragraph(line)
+    return doc
+
+
+def _cell_lines(doc) -> list[str]:
+    return [
+        line for line in doc.tables[0].rows[0].cells[0].text.splitlines()
+        if line.strip()
+    ]
+
+
+def test_drop_empty_optional_lines_removes_bank_and_contacts():
+    doc = _requisites_doc()
+    drop_empty_optional_lines(doc, {F.INN: "2540123456"})
+    lines = _cell_lines(doc)
+    assert any("Юридический адрес" in line for line in lines), \
+        "обязательный блок остаётся"
+    assert not any("E-mail" in line or "Тел" in line for line in lines), \
+        "строки контактов без значений удалены"
+    assert not any("р/счет" in line or "к/счет" in line or "БИК" in line
+                   for line in lines), "строки банка без значений удалены"
+
+
+def test_drop_empty_optional_lines_keeps_filled_blocks():
+    doc = _requisites_doc()
+    data = {
+        F.EMAIL: "buy@romashka.ru",
+        F.ACCOUNT: "40702810123456789012", F.BIK: "044525225",
+    }
+    drop_empty_optional_lines(doc, data)
+    lines = _cell_lines(doc)
+    assert any("E-mail" in line for line in lines), "контакты заполнены — строка остаётся"
+    assert any("р/счет" in line for line in lines), "банк заполнен — строки остаются"
+
+
+def test_drop_empty_optional_lines_partial_bank_keeps_block():
+    """Частично заполненный банк блок не теряет: незаполненное видно в форме."""
+    doc = _requisites_doc()
+    drop_empty_optional_lines(doc, {F.ACCOUNT: "40702810123456789012"})
+    lines = _cell_lines(doc)
+    assert any("р/счет" in line for line in lines)
+    assert any("БИК" in line for line in lines)
+
+
+def test_template_year_fallback_is_legacy():
+    """Год из записи; пусто — год прежнего шаблона (не текущий год)."""
+    assert template_year("2027") == "2027"
+    assert template_year("") == LEGACY_TEMPLATE_YEAR
+    assert template_year(None) == LEGACY_TEMPLATE_YEAR

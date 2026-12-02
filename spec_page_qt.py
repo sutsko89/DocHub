@@ -57,6 +57,7 @@ from document_builder import (
     prices_valid_until_default, spec_total,
     unfilled_placeholders,
 )
+from document_page_qt import year_choices
 
 from spec_table_qt import SpecTableQt
 
@@ -220,11 +221,17 @@ class SpecPageController:
         self.month_combo = QComboBox(card_spec)
         self.month_combo.addItems(list(MONTHS_GENITIVE))
         self.month_combo.setCurrentText(MONTHS_GENITIVE[datetime.now().month - 1])
+        # Выбор года (2.32.0, задача 2): в печатной форме дата спецификации
+        # шла с вшитым годом шаблона — теперь год выбирается явно.
+        self.year_combo = QComboBox(card_spec)
+        self.year_combo.addItems(year_choices())
+        self.year_combo.setCurrentText(str(datetime.now().year))
         today_button = QPushButton("Сегодня", card_spec)
         today_button.clicked.connect(self._fill_today)
         date_row.addWidget(self.day_entry)
         date_row.addWidget(QLabel("число", card_spec))
         date_row.addWidget(self.month_combo, 1)
+        date_row.addWidget(self.year_combo)
         date_row.addWidget(today_button)
         card_spec.grid.addWidget(date_label, 3, 0)
         card_spec.grid.addLayout(date_row, 4, 0)
@@ -582,12 +589,13 @@ class SpecPageController:
         number = self.number_entry.text().strip() or "б/н"
         day = self.day_entry.text().strip()
         month = self.month_combo.currentText().strip()
+        year = self.year_combo.currentText().strip()
         total = spec_total(items)
         return {
             "kind": storage.KIND_SPEC,
             "party_id": party["id"],
             "number": number,
-            "date": f"{day} {month}".strip(),
+            "date": f"{day} {month} {year}".strip(),
             "data": data,
             "extra": {
                 "contract_id": (contract or {}).get("id"),
@@ -600,6 +608,7 @@ class SpecPageController:
                 "total": float(total),
                 "spec_day": day,
                 "spec_month": month,
+                "spec_year": year,
                 "prices_until": self.prices_entry.text().strip(),
                 "delivery_term": self.delivery_term_entry.text().strip(),
                 "payment_terms": self.payment_terms_entry.text().strip(),
@@ -658,10 +667,11 @@ class SpecPageController:
         self.update_spec_totals()
 
     def _fill_today(self) -> None:
-        """Кнопка «Сегодня»: день и месяц текущей даты (Tk _fill_date)."""
+        """Кнопка «Сегодня»: день, месяц и год текущей даты (Tk _fill_date)."""
         today = datetime.now()
         self.day_entry.setText(str(today.day))
         self.month_combo.setCurrentText(MONTHS_GENITIVE[today.month - 1])
+        self.year_combo.setCurrentText(str(today.year))
 
     # ------------------------------------------------------------------ #
     #  Ошибка поля номера (подсветка, Tk-паритет п. 4.4)
@@ -696,6 +706,7 @@ class SpecPageController:
                 self.number_entry.text(),
                 self.day_entry.text(),
                 self.month_combo.currentText(),
+                self.year_combo.currentText(),
                 self.delivery_term_entry.text(),
                 self.payment_terms_entry.text(),
                 self.delivery_basis_entry.text(),
@@ -742,12 +753,20 @@ class SpecPageController:
     # ------------------------------------------------------------------ #
     #  Сохранение (п. 4.1, 9.2)
     # ------------------------------------------------------------------ #
-    def save(self) -> None:
-        """Точка входа Ctrl+S каркаса (Tk: DocumentContextController.save_current_page)."""
-        self.save_spec()
+    def save(self, open_after: bool = False) -> None:
+        """Точка входа Ctrl+S каркаса.
 
-    def save_spec(self) -> None:
-        """Сохранение спецификации — Tk-паритет document_save_controller."""
+        ``open_after`` — кнопка «Сохранить и открыть» (2.32.0, задача 4):
+        Ctrl+S и обычная «Сохранить» документ в Word не открывают.
+        """
+        self.save_spec(open_after=open_after)
+
+    def save_spec(self, open_after: bool = False) -> None:
+        """Сохранение спецификации — Tk-паритет document_save_controller.
+
+        ``open_after`` (2.32.0, задача 4): True — файл сразу открывается
+        в Word; по умолчанию False — только запись в реестр и на диск.
+        """
         app = self.app
         try:
             party = self.selected_party()
@@ -814,7 +833,7 @@ class SpecPageController:
             path = result["path"]
             self.reset_form_baseline()
             app.refresh_status()
-            opened = app.open_file(path)
+            opened = app.open_file(path) if open_after else False
             app.notify(
                 f"Спецификация № {number} к договору № "
                 f"{contract.get('number') or 'б/н'} сохранена"

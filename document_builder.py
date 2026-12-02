@@ -26,6 +26,11 @@ class F:
     NUMBER = "Номер договора"
     DAY = "Дата (число)"
     MONTH = "Месяц (словом)"
+    # Выбор года при создании договора/спецификации (2.32.0): раньше год был
+    # захардкожен в шаблонах литералом «2026». Старые записи реестра поле не
+    # хранят — при пересборке печатной формы подставляется
+    # LEGACY_TEMPLATE_YEAR (год из прежнего шаблона).
+    YEAR = "Год (числом)"
     # v2.13.0: опечатка «(Покупь)» исправлена на «(Покупатель)». Старые записи
     # реестра мигрирует storage.DataStore при загрузке (_normalize_field_names).
     FULL_NAME = "Полное название компании (Покупатель)"
@@ -59,6 +64,8 @@ class PH:
     NUMBER = "{{number}}"
     DATE = "{{date}}"
     MONTH = "{{month}}"                   # раньше в шаблонах был опечаткой {{mouth}}
+    YEAR = "{{year}}"                     # 2.32.0: год даты договора (был литерал «2026»)
+    SPEC_YEAR = "{{spec_year}}"           # 2.32.0: год даты спецификации (был литерал «2026»)
     IP_NAME = "{{name_IP}}"
     IP_NAME2 = "{{name_IP2}}"
     IP_NAME3 = "{{name_IP3}}"
@@ -193,6 +200,27 @@ def format_date(day):
         day_num = int(day_str)
         return f"{day_num:02d}"
     return day_str
+
+
+# Год, захардкоженный в шаблонах до появления выбора года (до 2.32.0):
+# все договоры/доп. соглашения/спецификации печатались с этим годом в
+# строках дат. Записи реестра, созданные раньше поля F.YEAR, при пересборке
+# печатной формы подставляют именно его — прежняя форма воспроизводится
+# без искажений.
+LEGACY_TEMPLATE_YEAR = "2026"
+
+
+def template_year(value) -> str:
+    """Год для печатной формы: сохранённый или год прежнего шаблона.
+
+    Записи реестра до 2.32.0 не хранят год — печатная форма собиралась
+    с литералом «2026», поэтому пустое значение подставляет именно его
+    (переиспользование прежнего вида, а не текущий год).
+    """
+    year = str(value or "").strip()
+    return year if year else LEGACY_TEMPLATE_YEAR
+
+
 MONTHS_GENITIVE = [
     "января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
@@ -462,6 +490,58 @@ def replace_in_doc(doc, replacements: dict):
                         replace_in_paragraph(p, replacements)
 
 
+# Строки необязательных реквизитов покупателя (2.32.0, задача 3): если у
+# карточки контрагента контакты/банковские реквизиты не заполнены, эти
+# строки целиком исключаются из печатной формы («пропуск»), а не остаются
+# с пустыми значениями вида «E-mail: » / «БИК ». Строка опознаётся по
+# плейсхолдеру — проверка выполняется ДО замен, на исходном тексте
+# шаблона, поэтому легитимный текст документов совпадений не даёт.
+_CONTACT_TOKENS = (PH.EMAIL, PH.PHONE)
+_BANK_TOKENS = (PH.ACCOUNT, PH.CORR_ACCOUNT, PH.BANK, PH.BIK)
+
+
+def _iter_template_paragraphs(doc):
+    """Все абзацы документа, включая таблицы и колонтитулы (для drop-пасса)."""
+    yield from doc.paragraphs
+    yield from _iter_paragraphs_deep(doc)
+    for section in doc.sections:
+        for container in (section.header, section.footer):
+            yield from container.paragraphs
+            yield from _iter_paragraphs_deep(container)
+
+
+def drop_empty_optional_lines(doc, data: dict) -> None:
+    """Убирает строки контактов/банка из печатной формы, если они пусты.
+
+    Контакты (E-mail/Телефон) вырезаются, когда оба поля пусты; банковский
+    блок (р/с, к/с, банк, БИК) — когда пусты все четыре поля. Частично
+    заполненный блок сохраняется: пользователь увидит, каких значений не
+    хватает, вместо молчаливой потери введённых данных.
+
+    Вызывается до replace_in_doc на свежей копии шаблона
+    (load_template_cached возвращает deepcopy — кэш не мутируется).
+    """
+    has_contacts = bool(
+        str(data.get(F.EMAIL, "")).strip() or str(data.get(F.PHONE, "")).strip()
+    )
+    has_bank = any(
+        str(data.get(key, "")).strip()
+        for key in (F.ACCOUNT, F.CORR_ACCOUNT, F.BANK, F.BIK)
+    )
+    skip_tokens = (
+        [] if has_contacts else list(_CONTACT_TOKENS)
+    ) + ([] if has_bank else list(_BANK_TOKENS))
+    if not skip_tokens:
+        return
+    for paragraph in list(_iter_template_paragraphs(doc)):
+        text = paragraph.text or ""
+        if any(token in text for token in skip_tokens):
+            element = paragraph._p
+            parent = element.getparent()
+            if parent is not None:
+                parent.remove(element)
+
+
 def spec_items_table(doc) -> "Table | None":
     """Таблица позиций спецификации в шаблоне (ищется по заголовку)."""
     for table in doc.tables:
@@ -675,6 +755,7 @@ def docx_from_text(text: str) -> "Document":
 def build_replacements(data: dict, is_ip: bool) -> dict:
     """Словарь замен плейсхолдеров для шаблонов договора и доп. соглашения."""
     formatted_date = format_date(data.get(F.DAY, ""))
+    year = template_year(data.get(F.YEAR, ""))
 
     if is_ip:
         name_ip = data.get(F.IP_NAME, "")
@@ -682,6 +763,7 @@ def build_replacements(data: dict, is_ip: bool) -> dict:
             PH.NUMBER: data.get(F.NUMBER, ""),
             PH.DATE: formatted_date,
             PH.MONTH: data.get(F.MONTH, ""),
+            PH.YEAR: year,
             PH.IP_NAME: name_ip,
             PH.IP_NAME2: format_name_ip2(name_ip),
             PH.IP_NAME3: format_director_name(name_ip),
@@ -709,6 +791,7 @@ def build_replacements(data: dict, is_ip: bool) -> dict:
         PH.NUMBER: data.get(F.NUMBER, ""),
         PH.DATE: formatted_date,
         PH.MONTH: data.get(F.MONTH, ""),
+        PH.YEAR: year,
         PH.FULL_NAME: data.get(F.FULL_NAME, ""),
         PH.SHORT_NAME: data.get(F.SHORT_NAME, ""),
         PH.DIRECTOR: data.get(F.DIRECTOR, ""),

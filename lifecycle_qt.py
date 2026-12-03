@@ -391,6 +391,155 @@ class LifecycleFlowQt:
             return
         self._after_registry_change()
 
+    def delete_many(self, parties: list[dict], docs: list[dict]) -> bool:
+        """Массовое перемещение в корзину мультивыбора реестра (Ctrl/Shift).
+
+        Одно подтверждение на весь набор. Контрагенты обрабатываются
+        первыми — их документы уходят вместе с карточкой; записи, уже
+        оказавшиеся в корзине к моменту обработки, пропускаются. Сбой
+        записи отдельной записи не отменяет остальные — счётчики честные
+        (перемещено/не удалось), как в сверке реестра (D1). Файлы на
+        диске остаются (мягкое удаление, как у одиночных потоков).
+        Возвращает True, если операция подтверждена.
+        """
+        app = self.app
+        parties = [rec for rec in parties if rec is not None]
+        docs = [rec for rec in docs if rec is not None]
+        if not parties and not docs:
+            return False
+        blocks = []
+        if parties:
+            names = [storage.display_name(rec) for rec in parties[:10]]
+            listing = "\n".join(f"• {name}" for name in names)
+            if len(parties) > 10:
+                listing += f"\n• …и ещё {len(parties) - 10}"
+            blocks.append(f"Контрагенты ({len(parties)}):\n{listing}")
+        if docs:
+            titles = []
+            for rec in docs[:10]:
+                kind_label = storage.KIND_LABELS.get(rec.get("kind"), "Документ")
+                number = rec.get("number") or "б/н"
+                date_text = rec.get("date") or ""
+                titles.append(
+                    f"{kind_label} № {number}"
+                    + (f" от {date_text}" if date_text else "")
+                )
+            listing = "\n".join(f"• {title}" for title in titles)
+            if len(docs) > 10:
+                listing += f"\n• …и ещё {len(docs) - 10}"
+            blocks.append(f"Документы ({len(docs)}):\n{listing}")
+        message = (
+            f"Переместить в корзину записей: {len(parties) + len(docs)}?\n\n"
+            + "\n\n".join(blocks)
+            + "\n\nФайлы на диске останутся; восстановить можно в разделе "
+            "«Корзина» реестра."
+        )
+        if not app.confirm(
+            app.window, "Удалить выбранное", message,
+            ok_text="В корзину", destructive=True,
+        ):
+            return False
+        ok_parties = ok_docs = failed = 0
+        failed_names: list[str] = []
+        for rec in parties:
+            party_id = rec.get("id")
+            fresh = app.store.get_counterparty(party_id)
+            if fresh is None or storage.is_deleted(fresh):
+                continue  # уже в корзине (например, вместе с контрагентом)
+            app.store.trash_counterparty(party_id)
+            if app.store.last_error:
+                failed += 1
+                failed_names.append(storage.display_name(rec))
+                continue
+            ok_parties += 1
+            if getattr(app, "registry_flow", None) is not None:
+                app.registry_flow.forget_party(party_id)
+        for rec in docs:
+            doc_id = rec.get("id")
+            fresh = app.store.get_document(doc_id)
+            if fresh is None or storage.is_deleted(fresh):
+                continue
+            if not app.store.trash_document(doc_id):
+                failed += 1
+                kind_label = storage.KIND_LABELS.get(rec.get("kind"), "Документ")
+                failed_names.append(f"{kind_label} № {rec.get('number') or 'б/н'}")
+                continue
+            ok_docs += 1
+        app.log.info(
+            "Массовое перемещение в корзину: контрагентов=%d, документов=%d, "
+            "сбоев=%d", ok_parties, ok_docs, failed,
+        )
+        self._after_registry_change()
+        if failed:
+            listing = "\n".join(f"• {name}" for name in failed_names[:10])
+            app.alert(
+                app.window, "Часть записей не удалена",
+                f"Перемещено в корзину: контрагентов {ok_parties}, "
+                f"документов {ok_docs}. Не удалось: {failed}.\n\n"
+                f"{listing}\n\n{app.store.last_error or 'Подробности в журнале.'}",
+                "error",
+            )
+        return True
+
+    def restore_many(self, parties: list[dict], docs: list[dict]) -> bool:
+        """Массовое восстановление записей корзины (мультивыбор Ctrl/Shift).
+
+        Одно подтверждение на весь набор; восстановление контрагента
+        возвращает и его документы, удалённые вместе с ним, поэтому
+        записи с признаком deleted_with_party в наборе не участвуют
+        (вид корзины их не показывает). Сбои честными счётчиками.
+        Возвращает True, если операция подтверждена.
+        """
+        app = self.app
+        parties = [rec for rec in parties if rec is not None]
+        docs = [rec for rec in docs if rec is not None]
+        if not parties and not docs:
+            return False
+        message = (
+            f"Восстановить записей: {len(parties) + len(docs)}?\n\n"
+            f"Контрагентов: {len(parties)}\nДокументов: {len(docs)}\n\n"
+            "Записи вернутся в реестр."
+        )
+        if not app.confirm(
+            app.window, "Восстановить выбранное", message,
+            ok_text="Восстановить",
+        ):
+            return False
+        ok_parties = ok_docs = failed = 0
+        for rec in parties:
+            party_id = rec.get("id")
+            fresh = app.store.get_counterparty(party_id, include_deleted=True)
+            if fresh is None or not storage.is_deleted(fresh):
+                continue
+            app.store.restore_counterparty(party_id)
+            if app.store.last_error:
+                failed += 1
+                continue
+            ok_parties += 1
+        for rec in docs:
+            doc_id = rec.get("id")
+            fresh = app.store.get_document(doc_id, include_deleted=True)
+            if fresh is None or not storage.is_deleted(fresh):
+                continue
+            if not app.store.restore_document(doc_id):
+                failed += 1
+                continue
+            ok_docs += 1
+        app.log.info(
+            "Массовое восстановление: контрагентов=%d, документов=%d, "
+            "сбоев=%d", ok_parties, ok_docs, failed,
+        )
+        self._after_registry_change()
+        if failed:
+            app.alert(
+                app.window, "Часть записей не восстановлена",
+                f"Восстановлено: контрагентов {ok_parties}, "
+                f"документов {ok_docs}. Не удалось: {failed}.\n\n"
+                f"{app.store.last_error or 'Подробности в журнале.'}",
+                "error",
+            )
+        return True
+
     def restore_counterparty(self, rec: dict) -> None:
         """Возвращает карточку контрагента и удалённые вместе с ней документы."""
         app = self.app

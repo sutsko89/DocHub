@@ -84,6 +84,17 @@ DOT_ADDITIONAL = "#FEBC2E"
 DOT_SPEC = "#28C840"
 DOT_UNKNOWN = "#96969C"
 
+#: Типы строк-записей реестра, участвующие в мультивыборе (Ctrl/Shift+ЛКМ):
+#: активные контрагенты и документы, записи корзины и неопознанные файлы.
+#: Служебные строки («секция», «Показать ещё») в выбор не попадают.
+RECORD_KINDS = ("party", "doc", "trash_party", "trash_doc", "unknown")
+
+#: Типы записей, для которых массовое действие — «Удалить» (в корзину).
+DELETABLE_KINDS = ("party", "doc", "unknown")
+
+#: Типы записей, для которых массовое действие — «Восстановить» (из корзины).
+RESTORABLE_KINDS = ("trash_party", "trash_doc")
+
 #: Кнопки панели действий по типу выделенной записи (V3).
 ACTION_LABELS = {
     "party": ("Редактировать", "Удалить"),
@@ -97,6 +108,25 @@ ACTION_LABELS = {
 def action_labels_for(kind: str | None) -> tuple[str, str] | None:
     """Подписи кнопок панели действий для типа записи (чистая функция)."""
     return ACTION_LABELS.get(kind or "")
+
+
+def bulk_route_for_kinds(kinds: "set[str] | frozenset[str]") -> str | None:
+    """Маршрут массового действия по набору типов выделенных записей.
+
+    Мультивыбор (Ctrl/Shift+ЛКМ): однородному набору предлагается одно
+    массовое действие — «restore» для записей корзины, «delete» для
+    активных записей (перемещение в корзину). Смешанный набор
+    (например, контрагент вместе с записью корзины) массового действия
+    не предлагает — None. Чистая функция — тестируется без GUI.
+    """
+    kinds = set(kinds)
+    if not kinds:
+        return None
+    if kinds <= set(RESTORABLE_KINDS):
+        return "restore"
+    if kinds <= set(DELETABLE_KINDS):
+        return "delete"
+    return None
 
 
 @dataclass

@@ -109,9 +109,9 @@ jobs:
             installer/*-setup.exe
             installer/SHA256SUMS.txt
           # Тело релиза — подготовленный текст: CI публикует релиз сразу
-          # с полными примечаниями из docs/RELEASE_NOTES_v2.32.0.md
+          # с полными примечаниями из docs/RELEASE_NOTES_v2.33.0.md
           # (файл заметок сопровождается релизным коммитом каждой версии).
-          body_path: docs/RELEASE_NOTES_v2.32.0.md
+          body_path: docs/RELEASE_NOTES_v2.33.0.md
           fail_on_unmatched_files: true
 
 # Публикация в GitHub Releases (шаг softprops/action-gh-release выше) — на тегах

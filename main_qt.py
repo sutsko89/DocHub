@@ -331,7 +331,9 @@ class AppController:
         self.toast.setObjectName("toast")
         self.toast.setFixedSize(360, 64)
         toast_layout = QHBoxLayout(self.toast)
-        toast_layout.setContentsMargins(14, 8, 10, 8)
+        # Правый отступ 24 — зона крестика: кнопки действий при любом
+        # сообщении не заходят в правый верхний угол под «×».
+        toast_layout.setContentsMargins(14, 8, 24, 8)
         self.toast_label = QLabel(self.toast)
         self.toast_label.setWordWrap(True)
         toast_layout.addWidget(self.toast_label, 1)
@@ -341,6 +343,15 @@ class AppController:
         self.toast_folder.clicked.connect(self._toast_show_folder)
         toast_layout.addWidget(self.toast_folder)
         toast_layout.addWidget(self.toast_open)
+        # Крестик в правом верхнем углу: закрыть плашку, не дожидаясь
+        # автоскрытия. Располагается поверх угла QFrame (не в layout-строке):
+        # строка кнопок «Показать в папке»/«Открыть» остаётся по центру.
+        self.toast_close = QPushButton("×", self.toast)
+        self.toast_close.setObjectName("toastClose")
+        self.toast_close.setFixedSize(18, 18)
+        self.toast_close.setToolTip("Закрыть уведомление")
+        self.toast_close.clicked.connect(self._hide_toast)
+        self._place_toast_close()
         self.toast.hide()
         self._apply_toast_actions()
 
@@ -733,6 +744,7 @@ class AppController:
         self.toast_label.setText(message)
         self._apply_toast_actions()
         self.toast.adjustSize()
+        self._place_toast_close()
         central = self.window.centralWidget()
         if central is not None:
             x = max(0, central.width() - self.toast.width() - 20)
@@ -750,12 +762,23 @@ class AppController:
             self._toast_timer.timeout.connect(self._hide_toast)
         self._toast_timer.start(TOAST_TIMEOUT_MS)
 
+    def _place_toast_close(self) -> None:
+        """Крестик — правый верхний угол плашки (размер тоста фиксирован)."""
+        self.toast_close.move(
+            self.toast.width() - self.toast_close.width() - 4, 3,
+        )
+        self.toast_close.raise_()
+
     def _apply_toast_actions(self) -> None:
         has_path = bool(self._toast_path)
         self.toast_open.setVisible(has_path)
         self.toast_folder.setVisible(has_path)
 
     def _hide_toast(self) -> None:
+        # Крестик и таймер ведут к одному результату: останов, чтобы
+        # сработавший после закрытия таймер не переоткрыл ничего.
+        if self._toast_timer is not None:
+            self._toast_timer.stop()
         self.toast.hide()
 
     def _toast_open(self) -> None:

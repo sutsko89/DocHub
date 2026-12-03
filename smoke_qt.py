@@ -441,10 +441,13 @@ check("добавлен в реестр" in ctrl.toast_label.text(),
 check(ctrl.counterparty_flow.is_form_dirty() is False,
       "M4: после сохранения карточка «чистая» (baseline пересчитан)")
 
-# Окно правки через кнопку на панели «Документ для» (M4-точка до M5).
-ctrl.spec_flow.edit_current_party()
+# Окно правки карточки: точка входа — реестр; кнопка «Редактировать карточку»
+# на панели «Документ для» страницы «Спецификация» убрана (задача 3 п. 2.33).
+import counterparty_page_qt as _cpq  # noqa: E402
+_rec_edit = ctrl.store.get_counterparty(_m4_parties[-1]["id"])
+_cpq.open_edit_dialog(ctrl, _rec_edit)
 _edit_dialogs = ctrl.window.findChildren(QDialog)
-check(len(_edit_dialogs) == 1, "M4: кнопка «Редактировать карточку» открывает окно")
+check(len(_edit_dialogs) == 1, "M4: окно правки карточки открывается (реестр)")
 _edit_dialogs[0].entries[F.DIRECTOR].set_text("Кузнецов Кузьма Кузьмич")
 _edit_dialogs[0].save()
 check(ctrl.store.get_counterparty(_m4_parties[-1]["id"])["fields"][F.DIRECTOR]

@@ -51,7 +51,7 @@ import storage
 from document_builder import F
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QValidator
-from PySide6.QtWidgets import QDialog, QLineEdit, QPushButton
+from PySide6.QtWidgets import QLineEdit, QPushButton
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -690,21 +690,19 @@ def test_edit_dialog_store_error_alerts(controller, stub_dialogs):
     assert dialog.isVisible()
 
 
-def test_edit_dialog_from_spec_bar_button(controller, stub_dialogs):
-    """Точка входа M4: кнопка на панели «Документ для» открывает окно правки."""
+def test_edit_dialog_no_entry_from_spec_bar(controller):
+    """Кнопка «Редактировать карточку» на «Спецификации» убрана (2.33).
+
+    Окно правки открывается из реестра; панель «Документ для» страницы
+    несёт только подпись текущего контрагента.
+    """
     rec = save_stored_party(controller)
     controller.set_current_party(rec)
-    controller.spec_flow.edit_current_party()
-    dialogs = controller.window.findChildren(QDialog)
-    assert dialogs, "окно правки открыто"
-    dialogs[0]._really_close()
-    # Без выбранного контрагента — честный алерт, окна нет.
-    controller.current_party_id = None
-    controller.spec_flow._sync_current_party()
-    controller.spec_flow.edit_current_party()
-    assert any(
-        "Контрагент не выбран" == str(alert[1]) for alert in stub_dialogs["alerts"]
-    )
+    buttons = [
+        b.text() for b in controller.spec_flow.page.findChildren(QPushButton)
+    ]
+    assert "Редактировать карточку" not in buttons
+    assert not hasattr(controller.spec_flow, "edit_current_party")
 
 
 # --------------------------------------------------------------------------- #

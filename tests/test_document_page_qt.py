@@ -40,7 +40,7 @@ import services
 import shell_open
 import storage
 from document_builder import F, docx_to_text
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QPushButton
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -670,3 +670,31 @@ def test_save_contract_refreshes_registry(controller, seeded_party, tmp_path):
     rows = controller.registry_flow._registry_rows
     assert str(seeded_party["party"]["id"]) in rows or rows
     assert controller.status_label.text().startswith("Контрагентов:")
+
+
+# --------------------------------------------------------------------------- #
+#  2.33: панель «Документ для» без кнопки «Выбрать в реестре» (задача 2),
+#  предпросмотр в разметке шаблона Word (задача 4)
+# --------------------------------------------------------------------------- #
+def test_document_pages_have_no_registry_button(controller):
+    """Кнопка «Выбрать в реестре» убрана: контрагент переносится автоматически."""
+    for flow in (controller.contract_flow, controller.additional_flow):
+        texts = [
+            b.text() for b in flow.page.findChildren(QPushButton)
+        ]
+        assert "Выбрать в реестре" not in texts, flow.page_key
+
+
+def test_contract_preview_is_html_layout(controller, seeded_party, qapp):
+    """Предпросмотр — HTML-разметка шаблона: шапка по центру, как в Word."""
+    flow = controller.contract_flow
+    flow.number_entry.setText("516")
+    flow.day_entry.setText("10")
+    controller.select_page("contract")
+    render_once(controller, qapp)
+    html = flow.preview_text.toHtml().lower()
+    assert "<table" in html, "реквизиты сторон — таблицей, как в шаблоне"
+    # заголовок договора по центру (в шаблоне выравнивание CENTER)
+    assert "align=\"center\"" in html
+    text = flow.preview_text.toPlainText()
+    assert "516" in text and "ДОГОВОР ПОСТАВКИ" in text

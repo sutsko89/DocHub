@@ -21,12 +21,13 @@ import storage
 from docx import Document
 from document_builder import (
     F, PH, SPEC_APPENDIX_NUMBER, SPEC_VAT_RATE,
-    amount_in_words_ru, amount_to_words_ru, build_replacements, digits_only,
-    docx_from_text, drop_empty_optional_lines, fill_spec_items, format_amount,
-    format_date, format_name_ip2, mark_spec_final_page, number_to_words_ru,
-    parse_decimal, prices_valid_until_default, replace_in_doc, spec_total,
-    spec_vat_amount, spec_vat_amount_from_items, template_year,
-    unfilled_placeholders, valid_until_parts,
+    add_spec_pages_footer, amount_in_words_ru, amount_to_words_ru,
+    build_replacements, digits_only, docx_from_text, drop_empty_optional_lines,
+    fill_spec_items, format_amount, format_date, format_name_ip2,
+    mark_spec_final_page, number_to_words_ru, parse_decimal,
+    prices_valid_until_default, replace_in_doc, spec_total, spec_vat_amount,
+    spec_vat_amount_from_items, template_year, unfilled_placeholders,
+    valid_until_parts,
 )
 
 MAX_PATH_LENGTH = 240
@@ -508,6 +509,19 @@ def render_spec(rec: dict, store, spec_settings: dict | None = None) -> "Documen
     )
     if contract is None or contract.get("kind") != storage.KIND_CONTRACT:
         contract = None
+    if contract is not None and not (
+        "text" in contract and "data" in contract and "extra" in contract
+    ):
+        # LAZY-1: после перезапуска приложения запись договора — «лёгкая»,
+        # тела (data) в ней нет. Раньше дата договора печаталась пустой
+        # (только номер заполнялся) — тело дочитывается единым getter'ом.
+        # cache=False: тело в запись не кэшируется — стартовый предпросмотр
+        # спецификации не должен наполнять память телами всех договоров
+        # (контракт LAZY-1, тест test_export_after_lazy_load_returns_full_text).
+        contract = {
+            **contract,
+            **store.document_body(contract.get("id"), cache=False),
+        }
     contract_data = dict((contract or {}).get("data") or {})
     replacements[PH.NUMBER] = (
         (contract or {}).get("number") or extra.get("contract_number") or ""
@@ -554,6 +568,22 @@ def render_spec(rec: dict, store, spec_settings: dict | None = None) -> "Documen
     mark_spec_final_page(doc)
     replace_in_doc(doc, replacements)
     fill_spec_items(doc, items)
+    # Подстрочник на каждом листе (2.33, задача 5): те же значения, что
+    # напечатаны в шапке — расхождение исключено по построению.
+    add_spec_pages_footer(
+        doc,
+        spec_number=replacements[PH.SPEC_NUMBER],
+        spec_date=(
+            f"«{format_date(extra.get('spec_day', ''))}» "
+            f"{extra.get('spec_month', '')} "
+            f"{template_year(extra.get('spec_year', ''))} г."
+        ),
+        contract_number=replacements[PH.NUMBER],
+        contract_date=(
+            f"«{replacements[PH.DATE]}» {replacements[PH.MONTH]} "
+            f"{replacements[PH.YEAR]} г."
+        ),
+    )
     return doc
 
 

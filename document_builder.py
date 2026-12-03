@@ -6,9 +6,15 @@
 from __future__ import annotations
 
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Pt, RGBColor
+from docx.table import Table
 from docx.text.paragraph import Paragraph
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from datetime import date, datetime
+from html import escape as html_escape
 import calendar
 import copy
 import re
@@ -734,6 +740,74 @@ def mark_spec_final_page(doc):
             return
 
 
+# --------------------------------------------------------------------------- #
+#  Подстрочник печатной формы спецификации (2.33, задача 5)
+# --------------------------------------------------------------------------- #
+# У цвета текста .docx нет альфа-канала, «полупрозрачность» имитируется
+# светлым серым: строка видна, но не спорит с основным текстом (как
+# водяной знак Word, который тоже серый).
+SPEC_FOOTER_COLOR = "A6A6A6"
+SPEC_FOOTER_SIZE_PT = 9
+
+
+def _append_page_field(run_element) -> None:
+    """Добавляет в run поле PAGE — Word показывает номер листа сам."""
+    begin = OxmlElement("w:fldChar")
+    begin.set(qn("w:fldCharType"), "begin")
+    instr = OxmlElement("w:instrText")
+    instr.set(qn("xml:space"), "preserve")
+    instr.text = " PAGE "
+    end = OxmlElement("w:fldChar")
+    end.set(qn("w:fldCharType"), "end")
+    run_element.append(begin)
+    run_element.append(instr)
+    run_element.append(end)
+
+
+def _style_footer_run(run, color: str) -> None:
+    """Одинаковый приглушённый стиль для всех частей подстрочника."""
+    run.font.name = "Times New Roman"
+    run.font.size = Pt(SPEC_FOOTER_SIZE_PT)
+    run.font.color.rgb = RGBColor.from_string(color)
+
+
+def add_spec_pages_footer(doc, spec_number: str, spec_date: str,
+                          contract_number: str, contract_date: str,
+                          color: str = SPEC_FOOTER_COLOR) -> None:
+    """Подстрочник внизу каждого листа спецификации — одной строкой.
+
+    «Спецификация № N от D, к договору поставки № M от D2, стр. № K.»:
+    номер и даты подставляются из записи (не плейсхолдеры — предохранитель
+    DEF-2 остаточных {{…}} их не видит), номер листа — поле PAGE, Word
+    обновляет его сам на каждом листе. Раздел один, поэтому колонтитул
+    автоматически попадает на все листы, включая итоговый блок с новой
+    страницы (mark_spec_final_page).
+    """
+    prefix = (
+        f"Спецификация № {spec_number} от {spec_date}, "
+        f"к договору поставки № {contract_number} от {contract_date}, стр. № "
+    )
+    for section in doc.sections:
+        footer = section.footer
+        footer.is_linked_to_previous = False
+        paragraph = (
+            footer.paragraphs[0] if footer.paragraphs
+            else footer.add_paragraph()
+        )
+        # Очистка существующих runs — колонтитул шаблона пустой, но
+        # правка шаблона в Word могла оставить содержимое.
+        for run in list(paragraph.runs):
+            run._r.getparent().remove(run._r)
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        text_run = paragraph.add_run(prefix)
+        _style_footer_run(text_run, color)
+        page_run = paragraph.add_run()
+        _style_footer_run(page_run, color)
+        _append_page_field(page_run._r)
+        dot_run = paragraph.add_run(".")
+        _style_footer_run(dot_run, color)
+
+
 def docx_to_text(doc) -> str:
     """Извлекает текст из документа: абзацы, затем строки таблиц."""
     lines = [p.text for p in doc.paragraphs]
@@ -742,6 +816,133 @@ def docx_to_text(doc) -> str:
             cells = [cell.text.strip() for cell in row.cells]
             lines.append("\t".join(cells))
     return "\n".join(lines).strip()
+
+
+# --------------------------------------------------------------------------- #
+#  HTML-предпросмотр печатных форм (2.33, задача 4)
+# --------------------------------------------------------------------------- #
+# docx_to_text терял разметку: абзацы и таблицы шли раздельно (таблицы —
+# в конце), выравнивание и пустые строки пропадали, текст «плавал».
+# docx_to_html идёт по телу документа в исходном порядке и переносит
+# выравнивание, отступы, начертания и таблицы — предпросмотр повторяет
+# разметку шаблона Word.
+_ALIGN_CSS = {
+    WD_ALIGN_PARAGRAPH.CENTER: "center",
+    WD_ALIGN_PARAGRAPH.RIGHT: "right",
+    WD_ALIGN_PARAGRAPH.JUSTIFY: "justify",
+}
+
+_BASE_FONT_CSS = "font-family:'Times New Roman',serif;font-size:11pt"
+_TAB_SPACER = "&nbsp;" * 8
+
+
+def _iter_body_elements(doc) -> Iterator:
+    """Абзацы и таблицы тела документа в исходном порядке (внешний уровень)."""
+    body = doc.element.body
+    for child in body.iterchildren():
+        if child.tag == qn("w:p"):
+            yield Paragraph(child, doc)
+        elif child.tag == qn("w:tbl"):
+            yield Table(child, doc)
+
+
+def _paragraph_css(paragraph) -> str:
+    """CSS абзаца: выравнивание и отступы из настроек Word."""
+    rules: list[str] = []
+    align = _ALIGN_CSS.get(paragraph.alignment)
+    if align:
+        rules.append(f"text-align:{align}")
+    fmt = paragraph.paragraph_format
+    if fmt.left_indent is not None:
+        rules.append(f"margin-left:{fmt.left_indent.pt:g}pt")
+    if fmt.first_line_indent is not None:
+        rules.append(f"text-indent:{fmt.first_line_indent.pt:g}pt")
+    if fmt.space_before is not None:
+        rules.append(f"margin-top:{fmt.space_before.pt:g}pt")
+    if fmt.space_after is not None:
+        rules.append(f"margin-bottom:{fmt.space_after.pt:g}pt")
+    return ";".join(rules)
+
+
+def _runs_html(paragraph) -> str:
+    """HTML-содержимое абзаца: начертания, размер и цвет из runs."""
+    parts: list[str] = []
+    for run in paragraph.runs:
+        text = run.text or ""
+        if not text:
+            continue
+        text = html_escape(text).replace("\t", _TAB_SPACER).replace("\n", "<br/>")
+        styles: list[str] = []
+        try:
+            if run.font.size is not None:
+                styles.append(f"font-size:{run.font.size.pt:g}pt")
+            if run.font.name:
+                styles.append(f"font-family:'{run.font.name}',serif")
+            rgb = run.font.color.rgb
+            if rgb is not None:
+                styles.append(f"color:#{rgb}")
+        except Exception:
+            pass  # экзотические свойства шрифта не ломают предпросмотр
+        if run.bold:
+            text = f"<b>{text}</b>"
+        if run.italic:
+            text = f"<i>{text}</i>"
+        if run.underline:
+            text = f"<u>{text}</u>"
+        if styles:
+            text = '<span style="' + ";".join(styles) + f'">{text}</span>'
+        parts.append(text)
+    return "".join(parts)
+
+
+def _cell_html(cell) -> str:
+    """Содержимое ячейки: абзацы ячейки с их выравниванием."""
+    paragraphs = []
+    for paragraph in cell.paragraphs:
+        content = _runs_html(paragraph) or "&nbsp;"
+        css = _paragraph_css(paragraph)
+        if css:
+            paragraphs.append(f'<p style="{css}">{content}</p>')
+        else:
+            paragraphs.append(f"<p>{content}</p>")
+    return "".join(paragraphs)
+
+
+def _table_html(table) -> str:
+    """Таблица печатной формы: рамки и содержимое ячеек."""
+    rows: list[str] = []
+    for row in table.rows:
+        cells = [f"<td>{_cell_html(cell)}</td>" for cell in row.cells]
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    return (
+        '<table border="1" cellspacing="0" cellpadding="4" width="100%" '
+        'style="border-collapse:collapse">'
+        + "".join(rows)
+        + "</table>"
+    )
+
+
+def docx_to_html(doc) -> str:
+    """HTML-предпросмотр печатной формы в порядке документа.
+
+    Предпросмотр = печатная форма (раздел Е CP1), поэтому разметка
+    повторяет шаблон Word: абзацы и таблицы идут в исходном порядке,
+    выравнивание (шапка справа, заголовок по центру, текст по ширине),
+    отступы и начертания переносятся из настроек абзацев и runs.
+    """
+    parts: list[str] = [f'<div style="{_BASE_FONT_CSS}">']
+    for element in _iter_body_elements(doc):
+        if isinstance(element, Table):
+            parts.append(_table_html(element))
+            continue
+        css = _paragraph_css(element)
+        content = _runs_html(element)
+        if css:
+            parts.append(f'<p style="{css}">{content}</p>')
+        else:
+            parts.append(f"<p>{content}</p>")
+    parts.append("</div>")
+    return "".join(parts)
 
 
 def docx_from_text(text: str) -> "Document":

@@ -38,22 +38,22 @@ from __future__ import annotations
 
 import os
 from datetime import datetime
+from html import escape as html_escape
 
 from PySide6.QtCore import Qt, QRegularExpression, QTimer
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPlainTextEdit, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSplitter, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import app_common
-import counterparty_page_qt
 import lifecycle_qt
 import services
 import shell_open
 import storage
 from document_builder import (
-    F, MONTHS_GENITIVE, digits_only, docx_to_text,
+    F, MONTHS_GENITIVE, digits_only, docx_to_html,
     prices_valid_until_default, spec_total,
     unfilled_placeholders,
 )
@@ -129,6 +129,9 @@ class SpecPageController:
         outer.addWidget(subtitle)
 
         # Панель «Документ для: …» — единый текущий контрагент (п. 4.2).
+        # Кнопка «Редактировать карточку» убрана (задача 3 п. 2.33): карточка
+        # правится из реестра — здесь её кнопка дублировала переход и занимала
+        # место на панели, не относящейся к правке.
         party_bar = QFrame(page)
         party_bar.setObjectName("partyBar")
         party_layout = QHBoxLayout(party_bar)
@@ -138,11 +141,6 @@ class SpecPageController:
         )
         self.current_party_label.setObjectName("currentPartyLabel")
         party_layout.addWidget(self.current_party_label, 1)
-        # M4: временная точка входа в окно правки карточки — Tk открывает
-        # окно из реестра (панель действий), реестр станет живым в M5.
-        self.edit_party_button = QPushButton("Редактировать карточку", party_bar)
-        self.edit_party_button.clicked.connect(self.edit_current_party)
-        party_layout.addWidget(self.edit_party_button)
         outer.addWidget(party_bar)
 
         body = QHBoxLayout()
@@ -295,7 +293,10 @@ class SpecPageController:
         )
         preview_title.setObjectName("previewTitle")
         preview_layout.addWidget(preview_title)
-        self.preview_text = QPlainTextEdit(preview_holder)
+        # QTextEdit (не QPlainTextEdit): предпросмотр показывает HTML-разметку
+        # печатной формы — выравнивание абзацев и таблицы позиций, как в
+        # шаблоне Word (задача 4 п. 2.33, document_builder.docx_to_html).
+        self.preview_text = QTextEdit(preview_holder)
         self.preview_text.setReadOnly(True)  # правки не влияют на .docx (п. 4.3)
         self.preview_text.setObjectName("previewText")
         preview_layout.addWidget(self.preview_text, 1)
@@ -426,27 +427,6 @@ class SpecPageController:
             else:
                 text = f"Документ для: {self.party_display(rec, self.party_duplicates())}"
         self.current_party_label.setText(text)
-
-    def edit_current_party(self) -> None:
-        """Открывает окно правки текущего контрагента (M4, до M5 — реестр).
-
-        Tk-точка входа — панель действий реестра; в Qt-сборке реестр
-        станет живым в M5, поэтому окно правки карточки доступно отсюда.
-        После M5 точка остаётся или уходит — решение этапа M5.
-        """
-        party_id = getattr(self.app, "current_party_id", None)
-        rec = (
-            self.app.store.get_counterparty(party_id)
-            if party_id is not None else None
-        )
-        if rec is None:
-            self.app.alert(
-                self.app.window, "Контрагент не выбран",
-                "Выберите контрагента в списке слева — редактировать "
-                "будем его карточку.", "error",
-            )
-            return
-        counterparty_page_qt.open_edit_dialog(self.app, rec)
 
     def find_party_by_inn(self) -> None:
         """Ищет контрагента по ИНН в реестре и подставляет его (U3).
@@ -638,13 +618,14 @@ class SpecPageController:
             return
         try:
             doc = services.build_record_docx(rec, self.app.store)
-            text = docx_to_text(doc)
+            html = docx_to_html(doc)
             tokens = unfilled_placeholders(doc)
             if tokens:
                 shown = ", ".join(tokens[:5]) + (" …" if len(tokens) > 5 else "")
-                text += (
-                    "\n\nВ печатной форме остались незаполненные поля: "
-                    + shown + " — сохранение будет отклонено."
+                html += (
+                    "<p>В печатной форме остались незаполненные поля: "
+                    + html_escape(shown)
+                    + " — сохранение будет отклонено.</p>"
                 )
         except Exception as exc:
             # Сбор деталей не роняет предпросмотр (Tk-контракт DEF-2).
@@ -656,7 +637,9 @@ class SpecPageController:
                 "Не удалось собрать печатную форму:\n"
                 f"{type(exc).__name__}: {exc}"
             )
-        self._set_preview_text(text)
+            self._set_preview_text(text)
+            return
+        self.preview_text.setHtml(html)
 
     def _set_preview_text(self, text: str) -> None:
         self.preview_text.setPlainText(text)

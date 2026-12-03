@@ -15,8 +15,10 @@ from docx import Document as open_docx
 
 import services
 import storage
-from document_builder import F, docx_to_text, format_amount
-from render_helpers import SPEC_ITEMS, spec_total, spec_rec
+from document_builder import (
+    F, SPEC_FOOTER_SIZE_PT, docx_to_text, format_amount,
+)
+from render_helpers import SPEC_ITEMS, spec_rec, spec_total
 
 
 def _contract_draft(party: dict, fields: dict) -> dict:
@@ -324,3 +326,104 @@ def test_is_inside_directory_empty_path():
 def test_is_inside_directory_broken_base_returns_false():
     """Сбой (пустая база → ValueError commonpath) — False, не исключение."""
     assert services.is_inside_directory("", "x") is False
+
+
+# --------------------------------------------------------------------------- #
+#  2.33: дата договора из ленивой записи (задача 7) и подстрочник (задача 5)
+# --------------------------------------------------------------------------- #
+def _spec_draft(party: dict, contract: dict) -> dict:
+    rec = spec_rec(party, contract)
+    return {
+        "kind": storage.KIND_SPEC,
+        "party_id": party["id"],
+        "number": rec["number"],
+        "date": "15 января",
+        "data": rec["data"],
+        "extra": rec["extra"],
+        "text": "",
+    }
+
+
+def test_spec_prints_contract_date_after_restart(store, ooo_fields):
+    """После перезапуска приложения запись договора — «лёгкая» (LAZY-1).
+
+    Раньше дата договора печаталась пустой: render_spec брал data из записи
+    без тела, а в неё попадали только номер (из самой записи/extra). Дата
+    должна дочитываться document_body и попадать в шапку «от «…» …» и в
+    абзац «Настоящая спецификация составлена в двух экземплярах…».
+    """
+    party = store.add_counterparty(
+        "ooo", {k: v for k, v in ooo_fields.items()
+                if k not in (F.NUMBER, F.DAY, F.MONTH)}
+    )
+    contract = store.add_document(
+        storage.KIND_CONTRACT, party["id"], ooo_fields[F.NUMBER],
+        f"{ooo_fields[F.DAY]} {ooo_fields[F.MONTH]}",
+        data=dict(ooo_fields),
+        extra={"day": ooo_fields[F.DAY], "month": ooo_fields[F.MONTH],
+               "is_ip": False},
+        text="",
+    )
+    assert store.save() is True
+
+    reloaded = storage.DataStore()  # «перезапуск»: чтение лёгких записей
+    loaded = next(d for d in reloaded.documents if d["id"] == contract["id"])
+    assert "data" not in loaded, "ожидание теста: запись договора лёгкая"
+
+    doc = services.build_record_docx(_spec_draft(party, contract), reloaded)
+    text = docx_to_text(doc)
+    date_line = next(line for line in text.splitlines() if line.startswith("от «"))
+    assert ooo_fields[F.DAY] in date_line, "дата договора не заполнилась"
+    assert ooo_fields[F.MONTH] in date_line, "месяц договора не заполнился"
+    preamble = next(
+        line for line in text.splitlines()
+        if "составлена в двух экземплярах" in line
+    )
+    assert f"№ {ooo_fields[F.NUMBER]} от «{ooo_fields[F.DAY]}»" \
+        f" {ooo_fields[F.MONTH]}" in preamble
+
+
+def test_spec_pages_footer_every_page(store, ooo_fields):
+    """Подстрочник одной строкой в колонтитуле на каждом листе (задача 5).
+
+    Проверяются: значения номера/дат из записи (не «__»), поле PAGE,
+    серый цвет («полупрозрачный» вид) и единый размер шрифта.
+    """
+    party = store.add_counterparty(
+        "ooo", {k: v for k, v in ooo_fields.items()
+                if k not in (F.NUMBER, F.DAY, F.MONTH)}
+    )
+    contract = store.add_document(
+        storage.KIND_CONTRACT, party["id"], ooo_fields[F.NUMBER],
+        f"{ooo_fields[F.DAY]} {ooo_fields[F.MONTH]}",
+        data=dict(ooo_fields),
+        extra={"day": ooo_fields[F.DAY], "month": ooo_fields[F.MONTH],
+               "is_ip": False},
+        text="",
+    )
+    doc = services.build_record_docx(_spec_draft(party, contract), store)
+
+    footer_paragraphs = doc.sections[0].footer.paragraphs
+    assert len(footer_paragraphs) == 1, "подстрочник — одна строка"
+    text = footer_paragraphs[0].text
+    # номер и дата спецификации, номер и дата договора — как в шапке
+    assert text.startswith(
+        "Спецификация № 12 от «15» января 2026 г., "
+        f"к договору поставки № {ooo_fields[F.NUMBER]} "
+        f"от «{ooo_fields[F.DAY]}» {ooo_fields[F.MONTH]} 2026 г., стр. № "
+    )
+    assert text.endswith(".")
+    xml = footer_paragraphs[0]._p.xml
+    assert "PAGE" in xml and "fldChar" in xml, "номер листа — поле PAGE"
+
+    runs = footer_paragraphs[0].runs
+    colors = {
+        str(run.font.color.rgb) for run in runs
+        if run.font.color is not None and run.font.color.rgb is not None
+    }
+    assert colors == {"A6A6A6"}, "полупрозрачный вид — серый цвет шрифта"
+    sizes = {run.font.size.pt for run in runs if run.font.size is not None}
+    assert sizes == {float(SPEC_FOOTER_SIZE_PT)}
+    # основной текст печатной формы не затронут (golden-эталоны читают
+    # только тело документа — сравнение остаётся зелёным)
+    assert "{{" not in docx_to_text(doc)

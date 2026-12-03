@@ -440,6 +440,30 @@ def test_toast_with_path_offers_actions(controller, qapp):
     assert controller._toast_path is None
 
 
+def test_toast_close_button_hides_without_waiting(controller, qapp):
+    """Крестик в правом верхнем углу закрывает плашку до автоскрытия (2.33)."""
+    controller.window.show()
+    qapp.processEvents()
+    controller.notify("Документ сохранён", path="C:/tmp/example.docx")
+    assert controller.toast.isVisible()
+    close_btn = controller.toast_close
+    assert close_btn.isVisible()
+    # Положение — правый верхний угол тоста.
+    assert close_btn.pos().y() <= 6
+    assert close_btn.pos().x() + close_btn.width() >= \
+        controller.toast.width() - 10
+    # Крестик не пересекается с кнопками действий.
+    assert not close_btn.geometry().intersects(controller.toast_folder.geometry())
+    assert not close_btn.geometry().intersects(controller.toast_open.geometry())
+    close_btn.click()
+    assert not controller.toast.isVisible()
+    assert controller._toast_timer is not None \
+        and not controller._toast_timer.isActive()
+    # Уведомление снова работает после ручного закрытия.
+    controller.notify("Второе сообщение")
+    assert controller.toast.isVisible()
+
+
 # --------------------------------------------------------------------------- #
 #  Диалоги qt_dialogs (замены Alert/Sheet)
 # --------------------------------------------------------------------------- #

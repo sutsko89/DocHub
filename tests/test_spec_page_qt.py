@@ -48,9 +48,9 @@ import spec_table_core
 import storage
 from document_builder import F, docx_to_text
 from render_helpers import OOO_FIELDS, SPEC_ITEMS, document_signature
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QValidator
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QPushButton
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
@@ -736,3 +736,51 @@ def test_documents_known_folder_non_windows_fallback(appdata):
     if sys.platform == "win32":
         pytest.skip("не-Windows fallback на Windows не вызывается")
     assert shell_open.documents_known_folder().endswith("Documents")
+
+
+# --------------------------------------------------------------------------- #
+#  2.33: панель без «Редактировать карточку» (задача 3), предпросмотр
+#  в разметке шаблона Word (задача 4), подстрочник в печатной форме (задача 5)
+# --------------------------------------------------------------------------- #
+def test_spec_page_has_no_edit_card_button(controller):
+    """Кнопка «Редактировать карточку» убрана: карточка правится из реестра."""
+    texts = [b.text() for b in controller.spec_flow.page.findChildren(QPushButton)]
+    assert "Редактировать карточку" not in texts
+
+
+def test_spec_preview_keeps_word_layout(controller, seeded_party):
+    """Предпросмотр повторяет разметку шаблона: шапка справа, таблица, шрифт."""
+    flow = controller.spec_flow
+    fill_item(controller)
+    fill_number(controller, "12")
+    flow.flush_spec_preview()
+    doc = flow.preview_text.document()
+    # первый абзац шапки выровнен вправо, как «Приложение № …» в шаблоне
+    first_alignment = doc.firstBlock().blockFormat().alignment()
+    assert first_alignment == Qt.AlignmentFlag.AlignRight
+    # таблица позиций — таблицей, а не строками с табуляциями
+    assert "<table" in flow.preview_text.toHtml().lower()
+    text = flow.preview_text.toPlainText()
+    assert "№ п/п" in text and ITEM_ROWS[0] in text
+    # шапка идёт до таблицы, итоговый блок — после неё (порядок документа)
+    plain = text
+    assert plain.index("СПЕЦИФИКАЦИЯ") < plain.index("№ п/п")
+
+
+def test_spec_printed_form_has_pages_footer(controller, seeded_party):
+    """Печатная форма спецификации несёт подстрочник на каждом листе."""
+    flow = controller.spec_flow
+    fill_item(controller)
+    fill_number(controller, "12")
+    flow.day_entry.setText("15")
+    flow.month_combo.setCurrentText("января")
+    rec = flow.build_document_record()
+    doc = services.build_record_docx(rec, controller.store)
+    footer = doc.sections[0].footer.paragraphs
+    assert len(footer) == 1, "подстрочник — одна строка колонтитула"
+    line = footer[0].text
+    assert line.startswith(
+        "Спецификация № 12 от «15» января 2026 г., "
+        "к договору поставки № 516 от «10» января 2026 г., стр. № "
+    )
+    assert "PAGE" in footer[0]._p.xml and "fldChar" in footer[0]._p.xml

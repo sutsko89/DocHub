@@ -7,6 +7,9 @@ GUI-free ядре spec_table_core — единственном источник�
 """
 from __future__ import annotations
 
+import os
+import sys
+
 import spec_table_core as core
 
 
@@ -87,3 +90,59 @@ def test_paste_notice_message_names_both_numbers():
     message = core.paste_notice_text(500, 100, core.MAX_ROWS)
     assert "Вставлено 500" in message and "отброшено 100" in message
     assert "500 строк" in message, "назван лимит"
+
+
+# --------------------------------------------------------------------------- #
+#  2.33 (задача 6): правка «Кол-во»/«Цена за ед.» по двойному клику
+# --------------------------------------------------------------------------- #
+# Правка идёт через SpecCellDelegate.createEditor: раньше валидатор
+# строился из python-re.Pattern, QRegularExpressionValidator поднимал
+# TypeError, PySide6 глотал исключение и редактор не создавался — двойной
+# клик молча ничего не делал в колонках 2 и 4.
+if sys.platform != "win32" and not os.environ.get("DISPLAY"):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def test_delegate_creates_editor_for_every_data_column(qapp):
+    from PySide6.QtWidgets import QStyleOptionViewItem
+
+    from spec_table_qt import SpecTableQt
+
+    table = SpecTableQt()
+    try:
+        option = QStyleOptionViewItem()
+        for column in (1, 2, 3, 4):  # Наименование, Кол-во, Ед. изм., Цена
+            index = table.model().index(0, column)
+            editor = table.itemDelegate().createEditor(table, option, index)
+            assert editor is not None, f"колонка {column}: редактор не создан"
+    finally:
+        table.deleteLater()
+
+
+def test_double_click_opens_editor_in_qty_and_price(qapp):
+    from PySide6.QtWidgets import (
+        QAbstractItemDelegate, QAbstractItemView, QLineEdit,
+    )
+
+    from spec_table_qt import SpecTableQt
+
+    table = SpecTableQt()
+    try:
+        for column in (2, 4):
+            opened = table.edit(
+                table.model().index(0, column),
+                QAbstractItemView.EditTrigger.DoubleClicked,
+                None,
+            )
+            assert opened, f"колонка {column}: двойной клик не открыл редактор"
+            assert table.state() == QAbstractItemView.State.EditingState
+            editors = table.viewport().findChildren(QLineEdit)
+            assert editors, f"колонка {column}: редактор не в дереве виджетов"
+            if column == 2:
+                assert editors[-1].validator() is not None, \
+                    "«Кол-во» — валидатор ввода потерян"
+            table.closeEditor(
+                editors[-1], QAbstractItemDelegate.EndEditHint.NoHint,
+            )
+    finally:
+        table.deleteLater()

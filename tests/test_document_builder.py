@@ -10,12 +10,13 @@ from decimal import Decimal
 
 import pytest
 from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 
 from document_builder import (
     F, PH, LEGACY_TEMPLATE_YEAR, amount_in_words_ru, amount_to_words_ru,
-    build_replacements, digits_only, docx_from_text, docx_to_text,
-    drop_empty_optional_lines, fill_spec_items, format_amount, format_date,
-    format_phone, number_to_words_ru, parse_decimal,
+    build_replacements, digits_only, docx_from_text, docx_to_html,
+    docx_to_text, drop_empty_optional_lines, fill_spec_items, format_amount,
+    format_date, format_phone, number_to_words_ru, parse_decimal,
     prices_valid_until_default, replace_in_paragraph, spec_line_total,
     spec_total, spec_vat_amount, spec_vat_amount_from_items, template_year,
     unfilled_placeholders,
@@ -321,3 +322,56 @@ def test_template_year_fallback_is_legacy():
     assert template_year("2027") == "2027"
     assert template_year("") == LEGACY_TEMPLATE_YEAR
     assert template_year(None) == LEGACY_TEMPLATE_YEAR
+
+
+# ---------- docx_to_html: предпросмотр в разметке шаблона (2.33, задача 4) ----------
+
+def _layout_doc():
+    doc = Document()
+    head = doc.add_paragraph("Приложение № 1")
+    head.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    title = doc.add_paragraph()
+    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title_run = title.add_run("СПЕЦИФИКАЦИЯ № 12")
+    title_run.bold = True
+    doc.add_table(rows=2, cols=2)
+    table = doc.tables[0]
+    table.cell(0, 0).paragraphs[0].add_run("Позиция")
+    table.cell(0, 1).paragraphs[0].add_run("Сумма")
+    doc.add_paragraph("Итоговый блок после таблицы")
+    return doc
+
+
+def test_docx_to_html_keeps_document_order():
+    """Абзацы и таблицы идут в порядке документа: таблица — между абзацами.
+
+    docx_to_text выводил таблицы после всех абзацев — текст «плавал».
+    """
+    html = docx_to_html(_layout_doc())
+    assert html.index("СПЕЦИФИКАЦИЯ № 12") < html.index("<table")
+    assert html.index("<table") < html.index("Итоговый блок после таблицы")
+
+
+def test_docx_to_html_keeps_alignment_and_bold():
+    """Выравнивание шапки/заголовка и начертания переносятся в HTML."""
+    html = docx_to_html(_layout_doc())
+    assert "text-align:right" in html
+    assert "text-align:center" in html
+    assert "<b>СПЕЦИФИКАЦИЯ № 12</b>" in html
+
+
+def test_docx_to_html_renders_table_cells():
+    html = docx_to_html(_layout_doc())
+    assert "<td>" in html and "Позиция" in html and "Сумма" in html
+
+
+def test_docx_to_html_escapes_html_markup():
+    doc = Document()
+    doc.add_paragraph("a<b & c")
+    html = docx_to_html(doc)
+    assert "a&lt;b &amp; c" in html
+
+
+def test_docx_to_html_keeps_base_serif_font():
+    html = docx_to_html(_layout_doc())
+    assert "Times New Roman" in html

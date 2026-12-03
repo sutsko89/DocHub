@@ -314,7 +314,7 @@ QComboBox QAbstractItemView {{
     selection-color: {c["text"]};
     outline: none;
 }}
-QPlainTextEdit#previewText {{
+QPlainTextEdit#previewText, QTextEdit#previewText {{
     background: {c["card"]};
     color: {c["text"]};
     border: 1px solid {c["card_border"]};
@@ -406,6 +406,19 @@ QFrame#toast {{
     background: {c["card"]};
     border: 1px solid {c["card_border"]};
     border-radius: 10px;
+}}
+QPushButton#toastClose {{
+    background: transparent;
+    color: {c["text_secondary"]};
+    border: none;
+    border-radius: 9px;
+    font-size: 14px;
+    font-weight: bold;
+    padding: 0;
+}}
+QPushButton#toastClose:hover {{
+    background: {c["sidebar_active"]};
+    color: {c["text"]};
 }}
 QToolTip {{
     background: {c["card"]};

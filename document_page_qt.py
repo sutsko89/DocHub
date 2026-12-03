@@ -44,8 +44,8 @@ from datetime import datetime
 from PySide6.QtCore import QRegularExpression, QTimer
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import app_common
@@ -54,7 +54,7 @@ import lifecycle_qt
 import services
 import storage
 from document_builder import (
-    F, MONTHS_GENITIVE, amount_to_words_ru, digits_only, docx_to_text,
+    F, MONTHS_GENITIVE, amount_to_words_ru, digits_only, docx_to_html,
     format_number_grouped, number_to_words_ru, parse_valid_until,
     valid_until_default, valid_until_iso,
 )
@@ -113,7 +113,6 @@ class _DocPageBaseQt:
     # ------------------------------------------------------------------ #
     def _build_scaffold(self, preview_title: str) -> None:
         """Заголовок, подзаголовок, панель «Документ для: …», колонки."""
-        app = self.app
         page = QWidget()
         self.page = page
         outer = QVBoxLayout(page)
@@ -128,8 +127,9 @@ class _DocPageBaseQt:
         outer.addWidget(title)
         outer.addWidget(subtitle)
 
-        # Панель «Документ для: …» — единый текущий контрагент (п. 4.2);
-        # «Выбрать в реестре» — переход в реестр (Tk _make_page with_text).
+        # Панель «Документ для: …» — единый текущий контрагент (п. 4.2).
+        # Кнопка «Выбрать в реестре» убрана (задача 2 п. 2.33): контрагент
+        # переносится на страницы автоматически, дублирующий переход не нужен.
         party_bar = QFrame(page)
         party_bar.setObjectName("partyBar")
         party_layout = QHBoxLayout(party_bar)
@@ -139,11 +139,6 @@ class _DocPageBaseQt:
         )
         self.current_party_label.setObjectName("currentPartyLabel")
         party_layout.addWidget(self.current_party_label, 1)
-        registry_button = QPushButton("Выбрать в реестре", party_bar)
-        registry_button.clicked.connect(
-            lambda _checked=False: app.select_page("registry"),
-        )
-        party_layout.addWidget(registry_button)
         outer.addWidget(party_bar)
 
         body = QHBoxLayout()
@@ -163,6 +158,9 @@ class _DocPageBaseQt:
         body.addWidget(left_scroll)
 
         # Правая колонка: предпросмотр печатной формы (только чтение, 4.3).
+        # QTextEdit (не QPlainTextEdit): предпросмотр показывает HTML-разметку
+        # печатной формы — выравнивание абзацев и таблицы, как в шаблоне Word
+        # (задача 4 п. 2.33, document_builder.docx_to_html).
         preview_holder = QWidget(page)
         preview_layout = QVBoxLayout(preview_holder)
         preview_layout.setContentsMargins(0, 0, 0, 0)
@@ -170,7 +168,7 @@ class _DocPageBaseQt:
         preview_label = QLabel(preview_title, preview_holder)
         preview_label.setObjectName("previewTitle")
         preview_layout.addWidget(preview_label)
-        self.preview_text = QPlainTextEdit(preview_holder)
+        self.preview_text = QTextEdit(preview_holder)
         self.preview_text.setReadOnly(True)
         self.preview_text.setObjectName("previewText")
         preview_layout.addWidget(self.preview_text, 1)
@@ -588,7 +586,7 @@ class ContractPageQt(_DocPageBaseQt):
         is_ip = rec.get("type") == "ip"
         try:
             doc = services.render_contract(data, is_ip)
-            self.preview_text.setPlainText(docx_to_text(doc))
+            self.preview_text.setHtml(docx_to_html(doc))
         except Exception as exc:
             self.log.warning(
                 "Не удалось собрать предпросмотр договора: %s", type(exc).__name__,
@@ -984,7 +982,7 @@ class AdditionalPageQt(_DocPageBaseQt):
                 self.term_entry.text().strip(),
                 self.valid_entry.text().strip(),
             )
-            self.preview_text.setPlainText(docx_to_text(doc))
+            self.preview_text.setHtml(docx_to_html(doc))
         except Exception as exc:
             self.log.warning(
                 "Не удалось собрать предпросмотр доп. соглашения: %s",

@@ -25,9 +25,7 @@ Qt-перенос Tk-виджета widgets.SpecTable с сохранением 
 
 from __future__ import annotations
 
-import re
-
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QRegularExpression, Signal
 from PySide6.QtGui import QKeySequence, QRegularExpressionValidator, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QHeaderView, QStyledItemDelegate,
@@ -41,8 +39,12 @@ _COLUMN_WIDTHS = {
     0: core.COL_WIDTHS[0], 2: core.COL_WIDTHS[2],
     3: core.COL_WIDTHS[3], 4: core.COL_WIDTHS[4],
 }
-_QTY_RE = re.compile(r"^[\d,.]*$")
-_PRICE_RE = re.compile(r"^[\d .,]*$")
+# Валидаторы ввода «Кол-во»/«Цена» — QRegularExpression, а не re.compile:
+# QRegularExpressionValidator принимает только Qt-регулярки. Python-паттерн
+# давал TypeError в createEditor, редактор не создавался и правка ячеек
+# «Кол-во»/«Цена за ед.» по двойному клику молча не работала (баг 2.33).
+_QTY_RE = QRegularExpression(r"^[\d,.]*$")
+_PRICE_RE = QRegularExpression(r"^[\d .,]*$")
 _DATA_COLUMNS = (1, 2, 3, 4)  # name, qty, unit, price
 
 
@@ -51,6 +53,9 @@ class SpecCellDelegate(QStyledItemDelegate):
 
     def createEditor(self, parent, option, index):  # noqa: N802 — имя Qt
         editor = super().createEditor(parent, option, index)
+        if editor is None:
+            # Нередактируемая ячейка (например «№»): редактора нет.
+            return editor
         column = index.column()
         if column == 2:  # Кол-во
             editor.setValidator(QRegularExpressionValidator(_QTY_RE, editor))

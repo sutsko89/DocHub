@@ -24,6 +24,13 @@ M5), колонки «Контрагент · Тип · ИНН · ID · Адре
   не исчезает при медленном двойном клике); клавиша Delete удаляет
   выделенную запись, у записей корзины Delete не действует (там выбор
   «Восстановить»/«Удалить навсегда» через панель);
+* мультивыбор Ctrl/Shift+ЛКМ: Ctrl+клик добавляет/убирает запись,
+  Shift+клик выделяет диапазон от опорной строки, обычный клик — одна
+  строка; панель показывает счётчик и однородному набору массовое
+  действие («Удалить (N)» — в корзину, «Восстановить (N)» — из корзины,
+  одно подтверждение); Delete перемещает в корзину все выделенные
+  записи; клавиша Delete и массовые потоки — в lifecycle_qt.delete_many/
+  restore_many;
 * двойной клик по контрагенту — провал в его документы («← Назад» и
   Escape возвращают), по документу — открыть его файл в Word без диалога
   сохранения (2.32.0, задача 6); Enter активирует выделенную строку,
@@ -44,7 +51,8 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import (
-    QAbstractTableModel, QItemSelectionModel, QModelIndex, QRectF, QTimer, Qt,
+    QAbstractTableModel, QItemSelection, QItemSelectionModel,
+    QItemSelectionRange, QModelIndex, QRectF, QTimer, Qt,
 )
 from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (
@@ -263,6 +271,15 @@ class RegistryTableQt(QTableView):
     строку — панель действий не «мигает» при медленном двойном клике;
     двойной клик открывает запись. Выделение живёт до выбора другой
     строки (скрытия нет — действия всегда доступны для выбранной записи).
+
+    Мультивыбор (Ctrl/Shift+ЛКМ): режим ExtendedSelection — Ctrl+клик
+    добавляет/убирает запись, Shift+клик выделяет диапазон от опорной
+    строки, обычный клик выделяет одну строку (повторный клик выделение
+    НЕ снимает — контракт 2.32.0). Полный набор выделенных строк
+    уходит контроллеру с каждым изменением (``_dispatch_selection``);
+    программная синхронизация ``set_selection`` повторяет тот же набор
+    и не поднимает сигналов, когда состояние уже совпадает (guard) —
+    эхо не затирает пользовательский мультивыбор и не зацикливается.
     """
 
     NAV_KEYS = (
@@ -276,17 +293,25 @@ class RegistryTableQt(QTableView):
         self._on_activate = on_activate
         self._on_delete_key = on_delete_key
         self._key_nav = False
+        # Глубина программной синхронизации (set_selection/populate/apply_diff):
+        # эхо-события внутри помечаются echo=True — контроллер обновляет
+        # только текущую запись, не трогая пользовательский набор выделения.
+        self._sync_depth = 0
         self._model = RegistryModelQt()
         self.setModel(self._model)
         self._setup_view()
 
         sm = self.selectionModel()
         sm.currentRowChanged.connect(self._handle_current_changed)
+        sm.selectionChanged.connect(self._handle_selection_changed)
 
     def _setup_view(self) -> None:
         self.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        # Мультивыбор (Ctrl/Shift+ЛКМ): ExtendedSelection даёт стандартную
+        # механику — Ctrl+клик переключает строку, Shift+клик выделяет
+        # диапазон, обычный клик выделяет одну строку без снятия.
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setShowGrid(False)
         self.setWordWrap(False)
@@ -320,11 +345,19 @@ class RegistryTableQt(QTableView):
     #  Модель: популяция и диф
     # ------------------------------------------------------------------ #
     def populate(self, columns: tuple, rows: list) -> None:
-        self._model.populate(columns, rows)
+        self._sync_depth += 1
+        try:
+            self._model.populate(columns, rows)
+        finally:
+            self._sync_depth -= 1
         self._apply_columns()
 
     def apply_diff(self, rows: list) -> None:
-        self._model.apply_diff(rows)
+        self._sync_depth += 1
+        try:
+            self._model.apply_diff(rows)
+        finally:
+            self._sync_depth -= 1
 
     @property
     def model(self) -> RegistryModelQt:
@@ -339,39 +372,90 @@ class RegistryTableQt(QTableView):
     # ------------------------------------------------------------------ #
     #  Выделение и активация (U13, SET-семантика Tk)
     # ------------------------------------------------------------------ #
-    def set_selection(self, iid: str | None) -> None:
-        """Выделить строку (None — снять); отсутствующий iid игнорируется.
+    def set_selection(self, iids, current_iid=None) -> None:
+        """Выделить строки (список iid); None/пусто — снять выделение.
 
-        Эхо-события от программной смены не подавляются: обработчик
-        контроллера идемпотентен (SET-семантика). Исключение — повторная
-        установка того же iid: сигнал не поднимается, состояние не меняется.
+        Принимает одиночный iid (совместимость с Tk-паритетом и тестами)
+        или последовательность. Отсутствующие в виде iid игнорируются
+        (строки могли уйти из вида: фильтр, порция, удаление). Повторная
+        установка того же набора с тем же текущим индексом — no-op:
+        сигнал не поднимается, программная синхронизация не затирает
+        пользовательский мультивыбор и не зацикливает события.
         """
         sm = self.selectionModel()
         if sm is None:
             return
-        if iid is None:
-            sm.clearSelection()
+        if iids is None:
+            iids = []
+        elif isinstance(iids, str):
+            iids = [iids]
+        want_rows: list[int] = []
+        for iid in iids:
+            index = self._index_of_iid(iid)
+            if index is not None and index.row() not in want_rows:
+                want_rows.append(index.row())
+        want_rows.sort()
+        if current_iid is not None:
+            want_index = self._index_of_iid(current_iid)
+            want_current = want_index.row() if want_index is not None else None
+        else:
+            want_current = want_rows[-1] if want_rows else None
+        now_rows = sorted(sel.row() for sel in sm.selectedRows(0))
+        now_index = self.currentIndex()
+        now_current = now_index.row() if now_index.isValid() else None
+        if want_rows == now_rows and (
+            want_current is None or want_current == now_current
+        ):
             return
-        index = self._index_of_iid(iid)
-        if index is None:
-            return
-        current = self.currentIndex()
-        if current.isValid() and current.row() == index.row() \
-                and sm.isRowSelected(index.row(), QModelIndex()):
-            return
-        sm.setCurrentIndex(
-            index,
-            QItemSelectionModel.SelectionFlag.ClearAndSelect
-            | QItemSelectionModel.SelectionFlag.Rows,
-        )
+        self._sync_depth += 1
+        try:
+            if want_rows:
+                selection = QItemSelection()
+                last_col = max(0, len(self._model.columns) - 1)
+                range_start = prev = want_rows[0]
+                for row in want_rows[1:]:
+                    if row == prev + 1:
+                        prev = row
+                        continue
+                    selection.append(QItemSelectionRange(
+                        self._model.index(range_start, 0),
+                        self._model.index(prev, last_col),
+                    ))
+                    range_start = prev = row
+                selection.append(QItemSelectionRange(
+                    self._model.index(range_start, 0),
+                    self._model.index(prev, last_col),
+                ))
+                sm.select(
+                    selection,
+                    QItemSelectionModel.SelectionFlag.ClearAndSelect
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+            else:
+                sm.clearSelection()
+            if want_current is not None and want_current != now_current:
+                sm.setCurrentIndex(
+                    self._model.index(want_current, 0),
+                    QItemSelectionModel.SelectionFlag.NoUpdate,
+                )
+        finally:
+            self._sync_depth -= 1
+
+    def selected_iids(self) -> list[str]:
+        """Полный список выделенных iid в порядке отображения (мультивыбор)."""
+        sm = self.selectionModel()
+        if sm is None:
+            return []
+        rows = sorted(sel.row() for sel in sm.selectedRows(0))
+        return [self._model.rows[row].iid for row in rows if row < len(self._model.rows)]
 
     def selected_iid(self) -> str | None:
         sm = self.selectionModel()
         if sm is None:
             return None
-        rows = sm.selectedRows(0)
+        rows = sorted(sel.row() for sel in sm.selectedRows(0))
         if rows:
-            return self._model.rows[rows[0].row()].iid
+            return self._model.rows[rows[0]].iid
         return None
 
     def focus_tree(self) -> None:
@@ -383,15 +467,38 @@ class RegistryTableQt(QTableView):
                 return self._model.index(idx, 0)
         return None
 
+    def _handle_selection_changed(self, *_args) -> None:
+        """Изменение набора выделенных строк (клик/стрелки/Ctrl+A/Space)."""
+        self._dispatch_selection(self._key_nav)
+
     def _handle_current_changed(self, current: QModelIndex, _previous) -> None:
-        iid = self._model.rows[current.row()].iid \
-            if current.isValid() else None
-        key_nav = self._key_nav
-        self._key_nav = False
+        self._dispatch_selection(self._key_nav)
         # Событие вида — SET-семантика (user=False): клик по новой строке
         # и эхо программной синхронизации обрабатываются одинаково;
         # снятие выделения повторным кликом убрано (2.32.0, задача 5).
-        self._on_select(iid, key_nav, False)
+        self._key_nav = False
+
+    def _dispatch_selection(self, key_nav: bool) -> None:
+        """Полный снимок выделения контроллеру (SET-семантика).
+
+        ``iid`` — текущая запись: строка под курсором, если она среди
+        выделенных, иначе последняя выделенная (цель действий панели).
+        Пустое выделение — iid=None. Эхо программной синхронизации
+        (глубина _sync_depth) помечается echo=True — контроллер не
+        затирает пользовательский набор выделения.
+        """
+        iids = self.selected_iids()
+        current = self.currentIndex()
+        iid: str | None = None
+        if current.isValid() and current.row() < len(self._model.rows):
+            row_iid = self._model.rows[current.row()].iid
+            if row_iid in iids:
+                iid = row_iid
+            elif iids:
+                iid = iids[-1]
+        elif iids:
+            iid = iids[-1]
+        self._on_select(iid, key_nav, False, list(iids), self._sync_depth > 0)
 
     # ------------------------------------------------------------------ #
     #  Мышь и клавиатура
@@ -444,6 +551,13 @@ class RegistryPageController:
         self._docs_selected_id = None
         self._docs_rows: dict = {}
         self._registry_selected_extra = None
+        # Мультивыбор (Ctrl/Shift+ЛКМ): полный список выделенных iid —
+        # источник истины панели действий и массовых операций; одиночные
+        # поля выше остаются «текущей записью» (Tk-паритет, U13).
+        self._selected_iids: list[str] = []
+        # Состояние панели действий: ("single", (kind, rec)) или
+        # ("multi", (route, rows)); заполняется refresh_action_panel.
+        self._panel_action: tuple | None = None
         self._registry_shown = rcore.DISPLAY_SOFT_LIMIT
         self._registry_signature = None
         # Ленивый рендер (п. 9 этапа 5): список не рисуется при старте —
@@ -495,9 +609,11 @@ class RegistryPageController:
         outer.addWidget(header)
 
         self._registry_hint_label = QLabel(
-            "Клик — выделить запись (действия — на панели под списком, "
-            "клавиша Delete). Двойной клик или Enter — открыть. "
-            "Стрелки листают список, Ctrl+F — поиск.", page,
+            "Клик — выделить запись (действия — на панели под списком). "
+            "Ctrl+клик — добавить к выделению, Shift+клик — диапазон; "
+            "Delete перемещает выделенные записи в корзину. Двойной клик "
+            "или Enter — открыть. Стрелки листают список, Ctrl+F — поиск.",
+            page,
         )
         self._registry_hint_label.setObjectName("pageSubtitle")
         self._registry_hint_label.setWordWrap(True)
@@ -576,6 +692,7 @@ class RegistryPageController:
             "Выберите запись в списке — действия появятся здесь.", actions,
         )
         self._registry_actions_hint.setObjectName("pageSubtitle")
+        self._actions_hint_text = self._registry_actions_hint.text()
         actions_layout.addWidget(self._registry_actions_hint)
         self._registry_action_btn1 = QPushButton("", actions)
         self._registry_action_btn1.setFixedWidth(140)
@@ -741,18 +858,38 @@ class RegistryPageController:
     #  Выделение и активация строк
     # ------------------------------------------------------------------ #
     def on_tree_select(self, iid: str | None, key_nav: bool = False,
-                       user: bool = False) -> None:
+                       user: bool = False,
+                       iids: "list[str] | None" = None,
+                       echo: bool = False) -> None:
         """Событие выделения таблицы (SET-семантика, идемпотентно).
 
-        События вида (клик по строке, стрелки, эхо программной
-        синхронизации) приходят с user=False и только устанавливают
-        состояние — повторное уведомление не меняет его. Снятия выделения
-        в виде больше нет (2.32.0, задача 5): повторный клик не убирает
-        строку и панель действий; user=True и iid=None сохранены для
-        совместимости вызовов.
+        ``iid`` — текущая (последняя выделенная) строка; ``iids`` — полный
+        список выделенных строк для мультивыбора Ctrl/Shift+ЛКМ (None —
+        одиночный режим совместимости с прямыми вызовами). ``echo=True``
+        помечает эхо программной синхронизации (set_selection/диф):
+        обновляется только текущая запись, пользовательский набор
+        выделения и его снятие не трогаются. Снятия выделения повторным
+        кликом нет (2.32.0, задача 5); Ctrl+клик снимает строку из
+        мультивыбора — пустое выделение очищает состояние записи
+        (панель — в подсказку, Delete ничего не удаляет).
         """
+        explicit = iids is not None
+        if iids is None:
+            iids = [iid] if iid else []
+        if echo:
+            # Эхо программной синхронизации (set_selection): список выделения
+            # синхронизируется с видом — прямой вызов set_selection (тесты/
+            # smoke) минует контроллер. Состояние «текущей записи» обновляется
+            # без пересборки вида и панели — их уже собрал вызвавший
+            # refresh_selection, а повторная пересборка затёрла бы набор
+            # со старым списком.
+            self._selected_iids = list(self.table.selected_iids())
+        else:
+            self._selected_iids = [
+                x for x in iids if self.table.row(x) is not None
+            ]
         if iid is None:
-            if not user:
+            if echo or (not user and not explicit):
                 return  # эхо популяции/синхронизации — состояние не трогаем
             if self.is_drill_mode:
                 self._docs_selected_id = None
@@ -767,6 +904,24 @@ class RegistryPageController:
         data = row.data
         kind = data.get("kind")
         rec = data.get("rec")
+        if echo:
+            # Эхо программной синхронизации (set_selection/диф): обновляется
+            # только «текущая запись». Набор выделения уже применён
+            # set_selection — пересборка выделения здесь затёрла бы
+            # пользовательский мультивыбор со старым списком.
+            if kind == "party":
+                self._registry_selected_extra = None
+                self._docs_selected_id = None
+                self._registry_selected_id = rec.get("id")
+                self.app.set_current_party(rec)
+            elif kind == "doc":
+                self._registry_selected_extra = None
+                self._docs_selected_id = rec.get("id")
+            else:
+                self._registry_selected_extra = {"kind": kind, "rec": rec}
+                self._registry_selected_id = None
+                self._docs_selected_id = None
+            return
         if kind == "party":
             self._registry_selected_extra = None
             self._docs_selected_id = None
@@ -813,9 +968,12 @@ class RegistryPageController:
         self.app.set_current_party(rec)
         self._docs_selected_id = None
         if not self._registry_rows:
-            # Страница ещё не отрисована (ленивый рендер) — рисуем целиком.
+            # Страница ещё не отрисована (ленивый рендер) — рисуем целиком;
+            # выделение применит refresh_selection в _after_model.
             self.refresh()
             return
+        iid = self._selected_iid()
+        self._selected_iids = [iid] if iid else []
         self.refresh_selection()
 
     def _select_party_plain(self, rec: dict) -> None:
@@ -851,9 +1009,12 @@ class RegistryPageController:
         """
         self._docs_selected_id = rec.get("id")
         if not self._docs_rows:
-            # Вид документов ещё не отрисован — рисуем целиком.
+            # Вид документов ещё не отрисован — рисуем целиком; выделение
+            # применит refresh_selection в _after_model.
             self.refresh()
             return
+        iid = self._selected_iid()
+        self._selected_iids = [iid] if iid else []
         self.refresh_selection()
 
     def _select_document_plain(self, rec: dict) -> None:
@@ -873,20 +1034,35 @@ class RegistryPageController:
             self._registry_selected_id = None
 
     def delete_selected(self) -> bool:
-        """Клавиша Delete: удалить выделенный документ или контрагента.
+        """Клавиша Delete: удалить выделенные документ(ы) или контрагента(ов).
 
         Документ имеет приоритет (он «мельче»): если выделены и документ,
         и контрагент, удаляется документ. Возвращает True, если удаление
         инициировано (диалог подтверждения — в потоке жизненного цикла).
 
-        Внутри вида «Документы контрагента» (проваливание, 2.19.0) Delete
-        удаляет только выделенный документ — контрагента нельзя удалить
-        случайно из его списка документов. Выделенной записи корзины
-        Delete не касается: у неё выбор «Восстановить»/«Удалить навсегда» —
-        через панель действий, случайное удаление навсегда недопустимо.
+        Мультивыбор (Ctrl/Shift+ЛКМ): Delete перемещает в корзину ВСЕ
+        выделенные записи одним подтверждением (lifecycle delete_many) —
+        выделено пять строк, а удалится одна — так нельзя. Однородному
+        набору корзины Delete не действует (восстановление — через
+        панель «Восстановить (N)»; случайное удаление навсегда
+        недопустимо). Внутри вида «Документы контрагента» (проваливание,
+        2.19.0) Delete удаляет только документы — контрагента нельзя
+        удалить случайно из его списка документов.
         """
         if self._registry_selected_extra:
             return False
+        records = self._selected_record_rows()
+        if len(records) > 1:
+            kinds = {row.data.get("kind") for row in records}
+            if rcore.bulk_route_for_kinds(kinds) != "delete":
+                # Корзина или смешанный набор — Delete не действует.
+                return False
+            parties = [r.data["rec"] for r in records if r.data["kind"] == "party"]
+            docs = [
+                r.data["rec"] for r in records if r.data["kind"] != "party"
+            ]
+            self.app.lifecycle_flow.delete_many(parties, docs)
+            return True
         doc_id = self._docs_selected_id
         if doc_id is not None:
             rec = self.app.store.get_document(doc_id)
@@ -1330,14 +1506,39 @@ class RegistryPageController:
     #  Выделение и панель действий (V3)
     # ------------------------------------------------------------------ #
     def refresh_selection(self) -> None:
-        """Частичное обновление при смене выбора: подсветка строки и панель.
+        """Частичное обновление при смене выбора: выделение таблицы и панель.
 
-        Строки не пересоздаются (5.1): у таблицы меняется только выделение,
-        панель действий перестраивается под тип выделенной записи.
+        Строки не пересоздаются (5.1): у таблицы меняется только выделение
+        (полный список — мультивыбор Ctrl/Shift), панель действий
+        перестраивается. Список ``_selected_iids`` фильтруется по видимым
+        строкам (записи могли уйти: фильтр, порция, удаление); если
+        текущая запись (по одиночным полям — Tk-паритет) видима, но не в
+        наборе, он замещает набор (программный выбор до отрисовки,
+        прямой доступ к состоянию в тестах/smoke).
         """
-        iid = self._selected_iid()
-        self.table.set_selection(iid)
+        iids: list[str] = []
+        for iid in self._selected_iids:
+            if iid not in iids and self.table.row(iid) is not None:
+                iids.append(iid)
+        current_iid = self._selected_iid()
+        if current_iid is not None and current_iid not in iids:
+            iids = [current_iid]
+        self._selected_iids = iids
+        self.table.set_selection(iids, current_iid=current_iid)
         self.refresh_action_panel()
+
+    def _selected_record_rows(self) -> list:
+        """Выделенные строки-записи (RECORD_KINDS) в порядке отображения.
+
+        Служебные строки (секции, «Показать ещё») в набор не попадают:
+        счётчик мультивыбора и массовые действия считают только записи.
+        """
+        rows = []
+        for iid in self._selected_iids:
+            row = self.table.row(iid)
+            if row is not None and row.data.get("kind") in rcore.RECORD_KINDS:
+                rows.append(row)
+        return rows
 
     def _selected_iid(self) -> str | None:
         """iid видимой строки по состоянию выделения (или None)."""
@@ -1373,36 +1574,102 @@ class RegistryPageController:
         return row.data.get("kind", "none"), row.data.get("rec")
 
     def refresh_action_panel(self) -> None:
-        """Кнопки панели под списком по типу выделенной записи (V3).
+        """Кнопки панели под списком по выделению (V3; мультивыбор Ctrl/Shift).
 
-        Панель имеет постоянное место в компоновке — кнопки не прыгают
-        при выделении и снятии выделения (резерв места, V3 UX-аудита).
+        Одиночное выделение — прежние подписи по типу записи. Несколько
+        записей — счётчик в подсказке и однородному набору — массовое
+        действие: «Удалить (N)» (в корзину, одно подтверждение) или
+        «Восстановить (N)» для записей корзины; смешанный набор и
+        служебные строки массовых кнопок не получают. Панель имеет
+        постоянное место в компоновке — кнопки не прыгают.
         """
-        kind, rec = self._selected_entry()
-        labels = action_labels_for(kind)
-        if labels is None or rec is None:
+        records = self._selected_record_rows()
+        if len(records) > 1:
+            kinds = {row.data.get("kind") for row in records}
+            route = rcore.bulk_route_for_kinds(kinds)
+            self._panel_action = ("multi", (route, records))
+            self._registry_actions_hint.setText(
+                f"Выбрано записей: {len(records)}")
             self._registry_actions_hint.setVisible(True)
             self._registry_action_btn1.setVisible(False)
             self._registry_action_btn2.setVisible(False)
+            if route == "restore":
+                self._registry_action_btn1.setText(
+                    f"Восстановить ({len(records)})")
+                self._registry_action_btn1.setVisible(True)
+            elif route == "delete":
+                self._registry_action_btn2.setText(
+                    f"Удалить ({len(records)})")
+                self._registry_action_btn2.setVisible(True)
         else:
-            self._registry_actions_hint.setVisible(False)
-            self._registry_action_btn1.setText(labels[0])
-            self._registry_action_btn1.setVisible(True)
-            self._registry_action_btn2.setText(labels[1])
-            self._registry_action_btn2.setVisible(True)
+            kind, rec = self._selected_entry()
+            if rec is None and len(records) == 1:
+                # Текущая строка — служебная, но выделена ещё и запись:
+                # панель показывает действия этой записи.
+                kind = records[0].data.get("kind", kind)
+                rec = records[0].data.get("rec")
+            self._panel_action = ("single", (kind, rec))
+            labels = action_labels_for(kind)
+            if labels is None or rec is None:
+                self._registry_actions_hint.setText(self._actions_hint_text)
+                self._registry_actions_hint.setVisible(True)
+                self._registry_action_btn1.setVisible(False)
+                self._registry_action_btn2.setVisible(False)
+            else:
+                self._registry_actions_hint.setVisible(False)
+                self._registry_action_btn1.setText(labels[0])
+                self._registry_action_btn1.setVisible(True)
+                self._registry_action_btn2.setText(labels[1])
+                self._registry_action_btn2.setVisible(True)
         has_trash = bool(self.app.store.trashed_counterparties()) or \
             bool(self.app.store.trashed_documents())
         self._registry_empty_trash_btn.setVisible(has_trash)
 
     def _run_action_1(self) -> None:
-        kind, rec = self._selected_entry()
+        action = self._panel_action
+        if action is None:
+            return
+        mode, payload = action
+        if mode == "multi":
+            self._run_bulk_action(payload)
+            return
+        kind, rec = payload
         if rec is not None:
             self.run_action(kind, rec)
 
     def _run_action_2(self) -> None:
-        kind, rec = self._selected_entry()
+        action = self._panel_action
+        if action is None:
+            return
+        mode, payload = action
+        if mode == "multi":
+            self._run_bulk_action(payload)
+            return
+        kind, rec = payload
         if rec is not None:
             self.run_action(kind, rec, second=True)
+
+    def _run_bulk_action(self, payload: tuple) -> None:
+        """Массовое действие мультивыбора: удаление в корзину/восстановление.
+
+        Маршрут уже подтверждён панелью (bulk_route_for_kinds); одно
+        подтверждение на весь набор — в потоках жизненного цикла.
+        """
+        route, rows = payload
+        if route == "delete":
+            parties = [r.data["rec"] for r in rows if r.data.get("kind") == "party"]
+            docs = [
+                r.data["rec"] for r in rows if r.data.get("kind") != "party"
+            ]
+            self.app.lifecycle_flow.delete_many(parties, docs)
+        elif route == "restore":
+            parties = [
+                r.data["rec"] for r in rows if r.data.get("kind") == "trash_party"
+            ]
+            docs = [
+                r.data["rec"] for r in rows if r.data.get("kind") == "trash_doc"
+            ]
+            self.app.lifecycle_flow.restore_many(parties, docs)
 
     def run_action(self, kind: str, rec: dict, second: bool = False) -> None:
         """Действие панели: маршрутизация к потокам (как у строк 2.18.0)."""
@@ -1449,16 +1716,18 @@ class RegistryPageController:
                 f"Документы — {name}" if name else "Документы")
             self._registry_hint_label.setText(
                 "Клик — выделить документ («Открыть Word»/«Удалить» на панели, "
-                "клавиша Delete). Двойной клик или Enter — открыть в Word.")
+                "клавиша Delete). Двойной клик или Enter — открыть в Word. "
+                "Ctrl+клик — добавить к выделению, Shift+клик — диапазон.")
             self._registry_back_btn.setVisible(True)
             self._registry_search_bar.setVisible(False)
             self._registry_filter_bar.setVisible(True)
         else:
             self._registry_title_label.setText("Реестр")
             self._registry_hint_label.setText(
-                "Клик — выделить запись (действия — на панели под списком, "
-                "клавиша Delete). Двойной клик или Enter — открыть. "
-                "Стрелки листают список, Ctrl+F — поиск.")
+                "Клик — выделить запись (действия — на панели под списком). "
+                "Ctrl+клик — добавить к выделению, Shift+клик — диапазон; "
+                "Delete перемещает выделенные записи в корзину. Двойной клик "
+                "или Enter — открыть. Стрелки листают список, Ctrl+F — поиск.")
             self._registry_back_btn.setVisible(False)
             self._registry_filter_bar.setVisible(False)
             self._registry_search_bar.setVisible(True)

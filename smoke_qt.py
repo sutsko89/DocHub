@@ -225,7 +225,7 @@ check(_settings.get("theme") == "dark", "тема: ключ settings.json «them
 ctrl2 = mq.AppController(qt_app)  # «перезапуск»: новый каркас на том же профиле
 check(qt_theme.current_mode() == "dark", "тема: тёмная переживает пересоздание каркаса")
 ctrl2.set_theme("light")
-check(app_common.load_settings().get("theme") == "light", "тема: возврат на светлую сохранён")
+check(app_common.load_settings().get("theme") == "light", "тема: возврат на светлую сохранена")
 
 # ---------- 8. Выход: закрытие окна завершает цикл событий ----------
 QTimer.singleShot(150, ctrl.window.close)
@@ -524,6 +524,28 @@ check(ctrl.registry_flow._registry_action_btn1.text() == "Восстановит
 ctrl.registry_flow.run_action("trash_party", _trashed)
 check(_model.order() == tuple(f"p:{i}" for i in _m5_ids),
       "M5: «восстановить 1» — отображение совпадает с данными")
+
+# Мультивыбор (Ctrl/Shift+ЛКМ): счётчик панели, массовое удаление/восстановление.
+ctrl.registry_flow.table.set_selection(
+    [f"p:{_m5_ids[0]}", f"p:{_m5_ids[1]}", f"p:{_m5_ids[2]}"])
+ctrl.registry_flow.refresh_selection()
+check(ctrl.registry_flow._registry_actions_hint.text() == "Выбрано записей: 3"
+      and ctrl.registry_flow._registry_action_btn2.text() == "Удалить (3)",
+      "M5/мультивыбор: панель — счётчик и массовое «Удалить (N)»")
+check(ctrl.registry_flow.delete_selected() is True
+      and len(ctrl.store.trashed_counterparties()) == 3,
+      "M5/мультивыбор: Delete перемещает все выделенные записи в корзину")
+ctrl.registry_flow.refresh()
+_tp_multi = [r["id"] for r in ctrl.store.trashed_counterparties()]
+ctrl.registry_flow.table.set_selection([f"tp:{i}" for i in _tp_multi])
+ctrl.registry_flow.refresh_selection()
+check(ctrl.registry_flow._registry_action_btn1.text() == "Восстановить (3)",
+      "M5/мультивыбор: корзине — массовое «Восстановить (N)»")
+for _tpid in _tp_multi:
+    ctrl.lifecycle_flow.restore_counterparty(
+        ctrl.store.get_counterparty(_tpid, include_deleted=True))
+check(_model.order() == tuple(f"p:{i}" for i in _m5_ids),
+      "M5/мультивыбор: массовое восстановление вернуло все записи")
 
 # Drill «Документы — <имя>» и возврат кнопкой «← Назад» (Escape — U13).
 ctrl.registry_flow.on_tree_activate(f"p:{_m5_ids[0]}")

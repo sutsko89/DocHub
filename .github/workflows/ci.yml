@@ -17,9 +17,11 @@ jobs:
   linux:
     name: Linux — pytest + smoke (Xvfb)
     runs-on: ubuntu-latest
-    # 30 мин: пост-M8 (Tk-слой удалён) набор меньше, лимит оставлен без
-    # пересмотра до первого замера (pytest ~960 тестов + smoke_qt).
-    timeout-minutes: 30
+    # 75 мин: первый замер пост-M8 состоялся в run #80 (v2.33.0, 2026-12-03) —
+    # pytest ~960 тестов не уложился в прежние 30 мин (джоба убита на 30:15,
+    # остаток неизвестен; ориентир — Windows pytest 74–105 мин). Раньше лимит
+    # 30 мин «оставлен без пересмотра до первого замера».
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0 (P2-14: пин по SHA)
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0 (P2-14)

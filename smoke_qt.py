@@ -225,7 +225,7 @@ check(_settings.get("theme") == "dark", "тема: ключ settings.json «them
 ctrl2 = mq.AppController(qt_app)  # «перезапуск»: новый каркас на том же профиле
 check(qt_theme.current_mode() == "dark", "тема: тёмная переживает пересоздание каркаса")
 ctrl2.set_theme("light")
-check(app_common.load_settings().get("theme") == "light", "тема: возврат на светлую сохранена")
+check(app_common.load_settings().get("theme") == "light", "тема: возврат на светлую сохранён")
 
 # ---------- 8. Выход: закрытие окна завершает цикл событий ----------
 QTimer.singleShot(150, ctrl.window.close)

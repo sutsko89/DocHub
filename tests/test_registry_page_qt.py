@@ -1143,3 +1143,350 @@ def test_settings_file_unchanged_format(controller):
     assert data.get("registry_sort") == "inn"
     assert isinstance(data, dict) and "theme" not in data, \
         "ключи settings.json — прежний формат (theme появляется только при смене темы)"
+
+
+# --------------------------------------------------------------------------- #
+#  Мультивыбор Ctrl/Shift+ЛКМ и массовые действия
+# --------------------------------------------------------------------------- #
+def _click_row(controller, flow, row: int, modifier=None) -> None:
+    """Клик ЛКМ по строке реестра (модификатор — для Ctrl/Shift-выбора)."""
+    viewport = flow.table.viewport()
+    center = flow.table.visualRect(flow.table.model.index(row, 0)).center()
+    QTest.mouseClick(
+        viewport, Qt.MouseButton.LeftButton,
+        modifier if modifier is not None else Qt.KeyboardModifier.NoModifier,
+        pos=center,
+    )
+    controller.app.processEvents()
+
+
+def test_bulk_route_for_kinds_pure():
+    """Маршрут массового действия — чистая функция без GUI."""
+    assert rcore.bulk_route_for_kinds(set()) is None
+    assert rcore.bulk_route_for_kinds({"party"}) == "delete"
+    assert rcore.bulk_route_for_kinds({"party", "doc", "unknown"}) == "delete"
+    assert rcore.bulk_route_for_kinds({"trash_party", "trash_doc"}) == "restore"
+    assert rcore.bulk_route_for_kinds({"party", "trash_party"}) is None, \
+        "смешанный набор (активная + корзина) массового действия не предлагает"
+
+
+def test_ctrl_click_adds_record_to_selection(controller):
+    """Ctrl+ЛКМ добавляет запись к выделению; панель — счётчик и массовая кнопка."""
+    ids = [add_party(controller, f"ООО Мульти-{i}", f"770123456{i}")["id"]
+           for i in range(3)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+
+    assert flow.table.selected_iids() == [f"p:{ids[0]}", f"p:{ids[1]}"], \
+        "Ctrl+клик добавил вторую запись к выделению"
+    assert flow._registry_actions_hint.text() == "Выбрано записей: 2"
+    assert flow._registry_actions_hint.isVisibleTo(flow.page)
+    assert flow._registry_action_btn2.text() == "Удалить (2)"
+    assert not flow._registry_action_btn2.isHidden()
+    assert flow._registry_action_btn1.isHidden(), \
+        "у активных записей массовое действие — только «Удалить»"
+
+
+def test_ctrl_click_removes_record_from_selection(controller):
+    """Повторный Ctrl+ЛКМ убирает запись из выделения (toggle)."""
+    ids = [add_party(controller, f"ООО Тоггл-М-{i}", f"770123456{i}")["id"]
+           for i in range(3)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+
+    assert flow.table.selected_iids() == [f"p:{ids[0]}"], \
+        "повторный Ctrl+клик снял запись с выделения"
+    assert flow._registry_action_btn1.text() == "Редактировать", \
+        "осталась одна запись — панель вернулась к одиночным действиям"
+
+
+def test_ctrl_click_off_last_record_clears_panel_and_delete(controller):
+    """Ctrl+клик по последней выделенной строке очищает выделение и панель.
+
+    После снятия Delete ничего не удаляет: записи, убранные из выделения,
+    не удаляются «по памяти» состояния.
+    """
+    add_party(controller, "ООО Снять", "7701234560")
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 0, Qt.KeyboardModifier.ControlModifier)
+
+    assert flow.table.selected_iids() == []
+    assert flow._registry_actions_hint.isVisibleTo(flow.page), \
+        "панель — в подсказке «Выберите запись…»"
+    assert flow._registry_action_btn1.isHidden()
+    assert flow.delete_selected() is False, \
+        "пустое выделение — Delete ничего не удаляет"
+    assert controller.store.trashed_counterparties() == []
+
+
+def test_shift_click_selects_range(controller):
+    """Shift+ЛКМ выделяет диапазон от опорной строки до кликнутой."""
+    ids = [add_party(controller, f"ООО Диапазон-{i}", f"770123456{i}")["id"]
+           for i in range(5)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 2, Qt.KeyboardModifier.ShiftModifier)
+
+    assert flow.table.selected_iids() == [
+        f"p:{ids[0]}", f"p:{ids[1]}", f"p:{ids[2]}",
+    ], "Shift+клик выделил диапазон в порядке отображения"
+    assert flow._registry_actions_hint.text() == "Выбрано записей: 3"
+    assert flow._registry_action_btn2.text() == "Удалить (3)"
+
+
+def test_plain_click_resets_multi_selection(controller):
+    """Обычный клик после мультивыбора выделяет одну строку (как раньше)."""
+    ids = [add_party(controller, f"ООО Сброс-{i}", f"770123456{i}")["id"]
+           for i in range(4)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 2, Qt.KeyboardModifier.ShiftModifier)
+    _click_row(controller, flow, 3)
+
+    assert flow.table.selected_iids() == [f"p:{ids[3]}"], \
+        "обычный клик заменяет мультивыбор одиночным выделением"
+    assert flow._registry_action_btn1.text() == "Редактировать"
+    assert flow._registry_action_btn2.text() == "Удалить"
+
+
+def test_delete_key_moves_all_selected_parties_to_trash(controller, stub_dialogs):
+    """Delete при мультивыборе перемещает ВСЕ выделенные записи в корзину.
+
+    Одно подтверждение на весь набор (lifecycle delete_many), мягкое
+    удаление — файлы на диске остаются.
+    """
+    ids = [add_party(controller, f"ООО Масса-{i}", f"770123456{i}")["id"]
+           for i in range(3)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 2, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClick(flow.table, Qt.Key.Key_Delete)
+    controller.app.processEvents()
+
+    trashed = [r["id"] for r in controller.store.trashed_counterparties()]
+    assert sorted(trashed) == sorted(ids), \
+        "все три выделенных контрагента в корзине"
+    assert len(stub_dialogs["confirms"]) == 1, \
+        "одно подтверждение на весь набор"
+    assert controller.store.active_counterparties() == []
+
+
+def test_delete_key_moves_selected_docs_to_trash_in_drill(controller):
+    """Delete при мультивыборе документов в drill-виде удаляет все документы."""
+    pid = add_party(controller, "ООО Док-Масса", "7701234560")["id"]
+    doc_ids = [
+        controller.store.add_document(
+            storage.KIND_CONTRACT, pid, str(n), "01.10.2026",
+            data={}, extra={}, text="",
+        )["id"]
+        for n in range(1, 3)
+    ]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+    flow.open_party_documents(controller.store.get_counterparty(pid))
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+    QTest.keyClick(flow.table, Qt.Key.Key_Delete)
+    controller.app.processEvents()
+
+    trashed = [d["id"] for d in controller.store.trashed_documents()]
+    assert sorted(trashed) == sorted(doc_ids), "оба выделенных документа в корзине"
+
+
+def test_delete_key_ignores_mixed_party_trash_selection(controller):
+    """Смешанный набор (активная запись + корзина): Delete не действует."""
+    pid_trash = add_party(controller, "ООО Корзина-М", "7709999961")["id"]
+    add_party(controller, "ООО Активный-М", "7701234560")
+    controller.lifecycle_flow.delete_counterparty(
+        controller.store.get_counterparty(pid_trash))
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+    # Строки: [активный контрагент, секция «Корзина», запись корзины]
+    assert flow.table.model.rowCount() == 3
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 2, Qt.KeyboardModifier.ControlModifier)
+
+    assert flow._registry_actions_hint.text() == "Выбрано записей: 2"
+    assert flow._registry_action_btn1.isHidden()
+    assert flow._registry_action_btn2.isHidden(), \
+        "смешанный набор массовых кнопок не получает"
+    assert flow.delete_selected() is False, \
+        "Delete не удаляет смешанный набор (корзина защищена)"
+    assert [r["id"] for r in controller.store.trashed_counterparties()] \
+        == [pid_trash], "активная запись из смешанного набора не удалена"
+
+
+def test_multi_trash_selection_restore_via_panel(controller):
+    """Мультивыбор корзины: панель даёт «Восстановить (N)» одним кликом."""
+    ids = [add_party(controller, f"ООО Восст-{i}", f"770123456{i}")["id"]
+           for i in range(2)]
+    for party_id in ids:
+        controller.lifecycle_flow.delete_counterparty(
+            controller.store.get_counterparty(party_id))
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+    # Строки: [секция «Корзина», запись корзины 1, запись корзины 2]
+    assert flow.table.model.rowCount() == 3
+
+    _click_row(controller, flow, 1)
+    _click_row(controller, flow, 2, Qt.KeyboardModifier.ControlModifier)
+
+    assert flow._registry_action_btn1.text() == "Восстановить (2)"
+    assert not flow._registry_action_btn1.isHidden()
+    assert flow._registry_action_btn2.isHidden(), \
+        "у корзины нет массового «Удалить навсегда» (защита данных)"
+
+    flow._registry_action_btn1.click()
+    controller.app.processEvents()
+
+    for party_id in ids:
+        assert controller.store.get_counterparty(party_id) is not None, \
+            "обе записи восстановлены одним подтверждением"
+
+
+def test_bulk_delete_declined_touches_nothing(controller, monkeypatch):
+    """Отказ в подтверждении массового удаления не меняет реестр."""
+    ids = [add_party(controller, f"ООО Отказ-{i}", f"770123456{i}")["id"]
+           for i in range(3)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+    monkeypatch.setattr(
+        qt_dialogs, "confirm", lambda *args, **kwargs: False)
+    flow.delete_selected()
+    controller.app.processEvents()
+
+    assert [r["id"] for r in controller.store.active_counterparties()] \
+        == sorted(ids), "при отказе ни одна запись не перемещена в корзину"
+    assert controller.store.trashed_counterparties() == []
+
+
+def test_bulk_delete_failure_reports_honest_counters(
+        controller, stub_dialogs, monkeypatch):
+    """Сбой записи части набора — честные счётчики «перемещено/не удалось».
+
+    Сбой имитируется подменой trash_counterparty: последняя ошибка записи
+    не гасится — поток обязан показать пользователю, сколько записей
+    осталось нетронутыми (D1), и не сообщать «удалено» при сбое.
+    """
+    for i in range(2):
+        add_party(controller, f"ООО Сбой-{i}", f"770123456{i}")
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+
+    def failing_trash(party_id):
+        controller.store.last_error = "Не удалось записать реестр: имитация сбоя"
+        return 0
+
+    monkeypatch.setattr(controller.store, "trash_counterparty", failing_trash)
+    flow.delete_selected()
+    controller.app.processEvents()
+
+    assert controller.store.trashed_counterparties() == [], \
+        "при сбое записи ни одна запись не перемещена"
+    alerts = stub_dialogs["alerts"]
+    assert alerts, "сбой доведён до пользователя алертом, а не тишиной"
+    message = alerts[-1][2]
+    assert "Не удалось: 2" in message, \
+        "алерт честно называет число неперемещённых записей"
+    assert "имитация сбоя" in message, "причина сбоя показана"
+
+
+def test_selection_survives_diff_refresh(controller):
+    """Диф-обновление (вставка строки) сохраняет мультивыбор и панель."""
+    ids = [add_party(controller, f"ООО Дифф-{i}", f"770123456{i}")["id"]
+           for i in range(3)]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 1, Qt.KeyboardModifier.ControlModifier)
+    add_party(controller, "ООО Дифф-новый", "7709999960")
+    flow.refresh()
+    controller.app.processEvents()
+
+    assert flow.table.selected_iids() == [f"p:{ids[0]}", f"p:{ids[1]}"], \
+        "мультивыбор переживает диф-вставку (критерий 5.1)"
+    assert flow._registry_actions_hint.text() == "Выбрано записей: 2"
+
+
+def test_filter_drops_hidden_selection_and_restores_on_reset(controller):
+    """Запись, скрытая фильтром, уходит из выделения; сброс возвращает её.
+
+    Записи, оставшиеся видимыми при поиске, сохраняются в выделении.
+    """
+    ids = [add_party(controller, f"ООО Фильтр-{suffix}", f"770123456{i}")["id"]
+           for i, suffix in enumerate(("Альфа", "Бета", "Гамма"))]
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    controller.app.processEvents()
+
+    _click_row(controller, flow, 0)
+    _click_row(controller, flow, 2, Qt.KeyboardModifier.ShiftModifier)
+    # Уникальная подстрока названия: ИНН-поиск не расширяет совпадение
+    # (цифры запроса не встречаются в ИНН других записей).
+    flow.search_edit.setText("Фильтр-Альфа")
+    flow.apply_filter()
+    controller.app.processEvents()
+
+    assert flow.table.selected_iids() == [f"p:{ids[0]}"], \
+        "скрытые фильтром записи ушли из выделения, видимая осталась"
+
+    flow.search_edit.clear()
+    flow.apply_filter()
+    controller.app.processEvents()
+    assert flow.table.selected_iids() == [f"p:{ids[0]}"], \
+        "после сброса фильтра выделение восстановлено"
+
+
+def test_ctrl_a_selects_all_records(controller):
+    """Ctrl+A выделяет все записи; панель считает только записи."""
+    for i in range(3):
+        add_party(controller, f"ООО Всё-{i}", f"770123456{i}")
+    flow = controller.registry_flow
+    controller.select_page("registry")
+    flow.table.setFocus()
+    controller.app.processEvents()
+
+    QTest.keyClick(flow.table, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    controller.app.processEvents()
+
+    assert len(flow.table.selected_iids()) == 3, \
+        "Ctrl+A выделил все строки списка"
+    assert flow._registry_actions_hint.text() == "Выбрано записей: 3"

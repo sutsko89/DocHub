@@ -19,6 +19,7 @@ from datetime import datetime
 
 import pytest
 
+import backup
 import storage
 
 
@@ -35,7 +36,10 @@ class _FakeClock:
 
 @pytest.fixture()
 def clock(monkeypatch):
+    # datetime подменяется в обоих модулях: stamps имён копий берёт backup,
+    # а storage — свои отметки времени (обе подмены — как было до выделения).
     monkeypatch.setattr(storage, "datetime", _FakeClock)
+    monkeypatch.setattr(backup, "datetime", _FakeClock)
     _FakeClock.current = 0
     return _FakeClock
 
@@ -55,40 +59,40 @@ def _run(store_changes: bool = True) -> storage.DataStore:
 # --------------------------------------------------------------------------- #
 def test_first_run_creates_copy(appdata, clock):
     store = _run()
-    assert not storage._backup_files()  # до копии папка пуста
-    result = storage.create_startup_backup(store, "2.21.0")
+    assert not backup._backup_files()  # до копии папка пуста
+    result = backup.create_startup_backup(store, "2.21.0")
     assert result["status"] == "created"
-    assert len(storage._backup_files()) == 1
-    assert storage._read_backup_marker().get("rev") == store.registry_rev
+    assert len(backup._backup_files()) == 1
+    assert backup._read_backup_marker().get("rev") == store.registry_rev
 
 
 def test_run_without_changes_creates_no_copies(appdata, clock):
     store = _run()
-    storage.create_startup_backup(store, "2.21.0")
-    count = len(storage._backup_files())
+    backup.create_startup_backup(store, "2.21.0")
+    count = len(backup._backup_files())
     # Три запуска подряд без изменений реестра.
     for _ in range(3):
         fresh = storage.DataStore()
-        result = storage.create_startup_backup(fresh, "2.21.0")
+        result = backup.create_startup_backup(fresh, "2.21.0")
         assert result["status"] == "skipped"
-    assert len(storage._backup_files()) == count, "количество копий не растёт"
+    assert len(backup._backup_files()) == count, "количество копий не растёт"
 
 
 def test_dirty_flag_set_by_save_and_cleared_by_copy(appdata, clock):
     store = _run()
     assert store.dirty_since_backup is True
-    storage.create_startup_backup(store, "2.21.0")
+    backup.create_startup_backup(store, "2.21.0")
     assert store.dirty_since_backup is False, "флаг снимается успешной копией"
 
 
 def test_quarantined_registry_is_not_backed_up(appdata, clock):
     store = _run()
-    storage.create_startup_backup(store, "2.21.0")
-    count = len(storage._backup_files())
+    backup.create_startup_backup(store, "2.21.0")
+    count = len(backup._backup_files())
     store.load_warning = "Файл базы реестра повреждён — начат пустой реестр"
-    result = storage.create_startup_backup(store, "2.21.0")
+    result = backup.create_startup_backup(store, "2.21.0")
     assert result["status"] == "skipped"
-    assert len(storage._backup_files()) == count, "пустая база не вытесняет копии"
+    assert len(backup._backup_files()) == count, "пустая база не вытесняет копии"
 
 
 # --------------------------------------------------------------------------- #
@@ -97,8 +101,8 @@ def test_quarantined_registry_is_not_backed_up(appdata, clock):
 def test_rotation_keeps_seven_oldest_evicted(appdata, clock):
     for _ in range(8):
         store = _run()
-        storage.create_startup_backup(store, "2.21.0")
-    files = [os.path.basename(path) for path in storage._backup_files()]
+        backup.create_startup_backup(store, "2.21.0")
+    files = [os.path.basename(path) for path in backup._backup_files()]
     assert len(files) == 7, "в backups/ ровно 7 копий"
     names = sorted(files)
     oldest = names[0]
@@ -112,9 +116,9 @@ def test_settings_sidecar_rotates_with_its_backup(appdata, clock):
         json.dump({"theme": "light"}, fh)
     for _ in range(9):
         store = _run()
-        storage.create_startup_backup(store, "2.21.0")
-    sidecars = [name for name in os.listdir(storage.backups_dir())
-                if name.endswith(storage.BACKUP_SETTINGS_SUFFIX)]
+        backup.create_startup_backup(store, "2.21.0")
+    sidecars = [name for name in os.listdir(backup.backups_dir())
+                if name.endswith(backup.BACKUP_SETTINGS_SUFFIX)]
     assert len(sidecars) == 7, "файл настроек уходит вместе со своей копией"
 
 
@@ -125,9 +129,9 @@ def test_copy_contains_state_of_previous_run(appdata, clock):
     store = storage.DataStore()
     store.add_counterparty("ooo", {"ИНН": "2540123456",
                                    "Название": "Маркерная запись"})
-    result = storage.create_startup_backup(store, "2.21.0")
-    backup = result["path"]
-    conn = sqlite3.connect(backup)
+    result = backup.create_startup_backup(store, "2.21.0")
+    copy_path = result["path"]
+    conn = sqlite3.connect(copy_path)
     try:
         rows = conn.execute("SELECT fields FROM counterparties").fetchall()
     finally:
@@ -137,8 +141,8 @@ def test_copy_contains_state_of_previous_run(appdata, clock):
     )
     # Следующий запуск (новая копия) не портит предыдущую.
     _run()
-    storage.create_startup_backup(storage.DataStore(), "2.21.0")
-    conn = sqlite3.connect(backup)
+    backup.create_startup_backup(storage.DataStore(), "2.21.0")
+    conn = sqlite3.connect(copy_path)
     try:
         rows = conn.execute("SELECT fields FROM counterparties").fetchall()
     finally:
@@ -166,16 +170,16 @@ def test_backup_failure_keeps_flag_and_next_run_retries(appdata, clock):
     store = _run()
     monkey_store = store
     monkey_store.backup_db = lambda dest, **kwargs: False
-    result = storage.create_startup_backup(store, "2.21.0")
+    result = backup.create_startup_backup(store, "2.21.0")
     assert result["status"] == "failed"
     assert result["message"], "пользователю сообщается о неудаче"
-    assert storage._backup_files() == [], "копий нет"
+    assert backup._backup_files() == [], "копий нет"
     assert store.dirty_since_backup is True, "флаг изменений сохраняется"
     # Следующий запуск (без подмены) создаёт копию.
     fresh = _run()
-    retry = storage.create_startup_backup(fresh, "2.21.0")
+    retry = backup.create_startup_backup(fresh, "2.21.0")
     assert retry["status"] == "created"
-    assert len(storage._backup_files()) == 1
+    assert len(backup._backup_files()) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -186,16 +190,16 @@ def test_restore_backup_on_clean_profile(appdata, clock, tmp_path, monkeypatch):
     store.add_counterparty("ooo", {"ИНН": "2540123456", "Название": "ООО Ромашка"})
     store.add_document(storage.KIND_CONTRACT, 1, "516", "10 января",
                        data={"ИНН": "2540123456"}, extra={}, text="")
-    result = storage.create_startup_backup(store, "2.21.0")
+    result = backup.create_startup_backup(store, "2.21.0")
     assert result["status"] == "created"
-    backup = result["path"]
+    copy_path = result["path"]
 
     # Отдельный тестовый профиль: та же копия — как database.db.
     other_profile = tmp_path / "other-profile"
     (other_profile / "DogovorGenerator").mkdir(parents=True)
     monkeypatch.setenv("APPDATA", str(other_profile))
-    shutil.copyfile(backup, os.path.join(other_profile, "DogovorGenerator",
-                                         "database.db"))
+    shutil.copyfile(copy_path, os.path.join(other_profile, "DogovorGenerator",
+                                            "database.db"))
     restored = storage.DataStore()
     assert len(restored.counterparties) == 1
     assert restored.counterparties[0]["fields"]["Название"] == "ООО Ромашка"
@@ -208,13 +212,13 @@ def test_restore_backup_on_clean_profile(appdata, clock, tmp_path, monkeypatch):
 # --------------------------------------------------------------------------- #
 def test_snapshot_created_with_version_label(appdata, clock):
     store = _run()
-    storage.create_startup_backup(store, "2.21.0")
-    backups_before = len(storage._backup_files())
-    path = storage.create_update_snapshot(store, "2.21.0")
+    backup.create_startup_backup(store, "2.21.0")
+    backups_before = len(backup._backup_files())
+    path = backup.create_update_snapshot(store, "2.21.0")
     assert path, "снимок создан"
     assert "registry_v2.21.0_pre-update.db" in path
-    assert storage.SNAPSHOTS_DIR_NAME in path, "снимок лежит в backups/snapshots/"
-    assert len(storage._backup_files()) == backups_before, (
+    assert backup.SNAPSHOTS_DIR_NAME in path, "снимок лежит в backups/snapshots/"
+    assert len(backup._backup_files()) == backups_before, (
         "снимок не вытесняет обычные копии и в лимит 7 не входит"
     )
 
@@ -222,8 +226,8 @@ def test_snapshot_created_with_version_label(appdata, clock):
 def test_snapshot_rotation_keeps_three(appdata, clock):
     store = _run()
     for version in ("2.21.0", "2.21.1", "2.21.2", "2.22.0"):
-        assert storage.create_update_snapshot(store, version)
-    files = [os.path.basename(path) for path in storage._snapshot_files()]
+        assert backup.create_update_snapshot(store, version)
+    files = [os.path.basename(path) for path in backup._snapshot_files()]
     assert len(files) == 3, "своя ротация снимков — до 3 последних"
     assert "registry_v2.21.0_pre-update.db" not in files, "самая старая вытеснена"
     assert "registry_v2.22.0_pre-update.db" in files
@@ -237,11 +241,11 @@ def test_settings_copy_excludes_dadata_key(appdata, clock):
         json.dump({"theme": "dark", "dadata_api_key": "СЕКРЕТ",
                    "DaData Ключ": "СЕКРЕТ-2", "documents_dir": "D:/Docs"}, fh)
     store = _run()
-    result = storage.create_startup_backup(store, "2.21.0")
+    result = backup.create_startup_backup(store, "2.21.0")
     assert result["status"] == "created"
     sidecar = os.path.join(
-        storage.backups_dir(),
-        os.path.basename(result["path"])[:-3] + storage.BACKUP_SETTINGS_SUFFIX,
+        backup.backups_dir(),
+        os.path.basename(result["path"])[:-3] + backup.BACKUP_SETTINGS_SUFFIX,
     )
     with open(sidecar, "r", encoding="utf-8") as fh:
         copied = json.load(fh)
@@ -252,9 +256,9 @@ def test_settings_copy_excludes_dadata_key(appdata, clock):
 
 
 def test_backup_status_text_reports_state(appdata, clock):
-    assert "пока нет" in storage.backup_status_text()
+    assert "пока нет" in backup.backup_status_text()
     store = _run()
-    storage.create_startup_backup(store, "2.21.0")
-    text = storage.backup_status_text()
+    backup.create_startup_backup(store, "2.21.0")
+    text = backup.backup_status_text()
     assert "Последняя копия" in text and "2.21.0" in text
     assert "копий в папке: 1" in text

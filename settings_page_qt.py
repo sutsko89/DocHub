@@ -17,7 +17,7 @@ DaData (сохранённый ключ не подставляется в по�
 * ключ DaData хранится в профиле пользователя отдельно от реестра
   (dadata.save_api_key — DPAPI на Windows); сохранённый ключ НЕ
   подставляется в поле; удаление — с подтверждением (деструктивное, U7);
-* состояние копий реестра — storage.backup_status_text; папка копий
+* состояние копий реестра — backup.backup_status_text; папка копий
   создаётся при открытии, если копий ещё не было;
 * карточка «Обновления» (2.15.0, этап M7): статус версии с суффиксом
   флейвора («2.28.2-qt»), кнопка «Проверить обновления» (guard в
@@ -40,11 +40,11 @@ from PySide6.QtWidgets import (
 )
 
 import applog
+import backup
 import dadata_client as dadata
 import qt_theme
 import services
 import shell_open
-import storage
 import updater
 
 # U14 (UX-A): карточка «Горячие клавиши» — перенесено из settings_controller
@@ -216,7 +216,7 @@ class SettingsPageController:
 
         # -- Копии реестра (BKUP-1) ---------------------------------------- #
         card = self._card("Копии реестра")
-        self._backup_status_label = QLabel(storage.backup_status_text(), card)
+        self._backup_status_label = QLabel(backup.backup_status_text(), card)
         self._backup_status_label.setWordWrap(True)
         card.grid.addWidget(self._backup_status_label)
         backup_buttons = QHBoxLayout()
@@ -437,17 +437,17 @@ class SettingsPageController:
                     f"Последняя копия не удалась: {result['message']}"
                 )
             else:
-                self._backup_status_label.setText(storage.backup_status_text())
+                self._backup_status_label.setText(backup.backup_status_text())
         except RuntimeError:
             pass  # страница могла быть разрушена
 
     def open_backups_folder(self) -> None:
         """Открывает папку автокопий (создаёт её, если копий ещё не было)."""
         try:
-            os.makedirs(storage.backups_dir(), exist_ok=True)
+            os.makedirs(backup.backups_dir(), exist_ok=True)
         except OSError:
             pass
-        self.app.open_file(storage.backups_dir())
+        self.app.open_file(backup.backups_dir())
 
     def open_logs_folder(self) -> None:
         """Открывает папку журналов app.log/crash.log/perf.log (WINLOG-1).

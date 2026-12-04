@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
 
 import app_common
 import applog
+import backup
 import counterparty_page_qt
 import dadata_qt
 import document_page_qt
@@ -831,7 +832,8 @@ class AppController:
         """
         try:
             with applog.timed("startup.backup", 500, "startup"):
-                result = storage.create_startup_backup(self.store, app_common.APP_VERSION)
+                result = backup.create_startup_backup(
+                    self.store, app_common.APP_VERSION)
         except Exception as exc:  # noqa: BLE001 — стартовая задача не должна падать
             self.log.warning("Автокопия реестра не удалась: %s", type(exc).__name__)
             return

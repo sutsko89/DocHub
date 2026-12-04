@@ -584,8 +584,8 @@ def test_run_installer_launches_and_closes_app(
     monkeypatch.setattr(controller, "call_later",
                         lambda delay, cb: callbacks.append((delay, cb)))
     snapshotted: list = []
-    import storage as storage_mod
-    monkeypatch.setattr(storage_mod, "create_update_snapshot",
+    import backup as backup_mod
+    monkeypatch.setattr(backup_mod, "create_update_snapshot",
                         lambda store, version: snapshotted.append(version))
     flow.run_installer("/tmp/EW.DocHub-2.29.0-qt-setup.exe")
     assert launched == ["/tmp/EW.DocHub-2.29.0-qt-setup.exe"]

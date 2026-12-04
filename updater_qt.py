@@ -561,9 +561,9 @@ class UpdateControllerQt:
         в журнале.
         """
         try:
-            import storage
+            import backup
 
-            storage.create_update_snapshot(
+            backup.create_update_snapshot(
                 self.app.store, app_common.APP_VERSION)
         except Exception as exc:  # noqa: BLE001 — обновление не блокируем
             applog.get_logger("updater").warning(

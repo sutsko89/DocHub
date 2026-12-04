@@ -282,7 +282,7 @@ def test_backup_status_reflects_storage(controller):
     flow = controller.settings_flow
     text = flow._backup_status_label.text()
     assert "коп" in text.lower() or "не удалась" in text.lower() or text, \
-        "статус копий из storage.backup_status_text"
+        "статус копий из backup.backup_status_text"
 
 
 def test_backup_status_updated_after_startup_backup(controller, monkeypatch):

@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
+import date_field_qt
 import app_common
 import counterparty_page_qt  # noqa: F401 — окно правки карточки (M4)
 import lifecycle_qt
@@ -58,6 +59,10 @@ from document_builder import (
     format_number_grouped, number_to_words_ru, parse_valid_until,
     valid_until_default, valid_until_iso,
 )
+
+# Редизайн UI (этап 4): единое поле даты с календарём — единственный
+# источник диапазона годов и компонента поля (date_field_qt).
+from date_field_qt import DateFieldQt, year_choices  # noqa: F401 — re-export
 
 # Отложенный предпросмотр (п. 5.6): не собирать .docx на каждый символ.
 PREVIEW_DELAY_MS = 120
@@ -78,16 +83,10 @@ PAGE_LABELS = {
 
 # Диапазон выбора года даты договора/спецификации (2.32.0, задача 2):
 # от 5 лет назад (задним числом) до 10 лет вперёд от текущего года.
-YEAR_RANGE_BACK = 5
-YEAR_RANGE_FORWARD = 10
-
-
-def year_choices() -> list[str]:
-    """Список годов для выпадающего списка (текущий год — по умолчанию)."""
-    current = datetime.now().year
-    return [str(year) for year in range(
-        current - YEAR_RANGE_BACK, current + YEAR_RANGE_FORWARD + 1,
-    )]
+# Редизайн UI (этап 4): константы и year_choices — единый источник в
+# date_field_qt; здесь re-export для прежних импортов (spec_page_qt, тесты).
+YEAR_RANGE_BACK = date_field_qt.YEAR_RANGE_BACK
+YEAR_RANGE_FORWARD = date_field_qt.YEAR_RANGE_FORWARD
 
 
 class _DocPageBaseQt:
@@ -566,44 +565,22 @@ class ContractPageQt(_DocPageBaseQt):
         )
 
         date_label = QLabel(F.DAY, card_doc)
-        date_row = QHBoxLayout()
-        self.day_entry = QLineEdit(card_doc)
-        self.day_entry.setPlaceholderText("число")
-        self.day_entry.setMaxLength(2)
-        self.day_entry.setFixedWidth(56)
-        self.month_combo = QComboBox(card_doc)
-        self.month_combo.addItems(list(MONTHS_GENITIVE))
-        self.month_combo.setCurrentText(MONTHS_GENITIVE[datetime.now().month - 1])
-        # Выбор года (2.32.0, задача 2): раньше год был вшит в шаблон —
-        # выбрать можно было только день и месяц.
-        self.year_combo = QComboBox(card_doc)
-        self.year_combo.addItems(year_choices())
-        self.year_combo.setCurrentText(str(datetime.now().year))
-        today_button = QPushButton("Сегодня", card_doc)
-        today_button.clicked.connect(self._fill_today)
-        date_row.addWidget(self.day_entry)
-        date_row.addWidget(QLabel("число", card_doc))
-        date_row.addWidget(self.month_combo, 1)
-        date_row.addWidget(self.year_combo)
-        date_row.addWidget(today_button)
+        # Редизайн UI (этап 4): единое поле даты с календарём; действие
+        # «Сегодня» — кнопка внутри календаря (согласованное поведенческое
+        # изменение). Форматные данные печатной формы прежние: день,
+        # месяц в родительном падеже, год — строки F.DAY/F.MONTH/F.YEAR.
+        self.date_field = DateFieldQt(card_doc)
+        self.date_field.changed.connect(lambda: self.preview_deferred())
         card_doc.grid.addWidget(date_label)
-        card_doc.grid.addLayout(date_row)
+        card_doc.grid.addWidget(self.date_field)
         self._left_layout.addStretch(1)
-
-        for entry in (self.number_entry, self.day_entry):
-            entry.textChanged.connect(lambda _t: self.preview_deferred())
-        for combo in (self.month_combo, self.year_combo):
-            combo.currentTextChanged.connect(lambda _t: self.preview_deferred())
 
         self.refresh_parties(keep_selection=False)
         self.render_preview()
 
     def _fill_today(self) -> None:
-        """Кнопка «Сегодня»: день, месяц и год текущей даты (Tk _fill_date)."""
-        today = datetime.now()
-        self.day_entry.setText(str(today.day))
-        self.month_combo.setCurrentText(MONTHS_GENITIVE[today.month - 1])
-        self.year_combo.setCurrentText(str(today.year))
+        """Кнопка «Сегодня» (внутри календаря): текущая дата (Tk _fill_date)."""
+        self.date_field.set_today()
 
     def set_number_error(self, message: str) -> None:
         """Подсветка ошибки поля номера (Tk-паритет п. 4.4)."""
@@ -642,10 +619,11 @@ class ContractPageQt(_DocPageBaseQt):
             )
             return
         data = dict(rec.get("fields", {}))
+        day, month, year = self.date_field.ymd()
         data[F.NUMBER] = self.number_entry.text().strip()
-        data[F.DAY] = self.day_entry.text().strip()
-        data[F.MONTH] = self.month_combo.currentText().strip()
-        data[F.YEAR] = self.year_combo.currentText().strip()
+        data[F.DAY] = day
+        data[F.MONTH] = month
+        data[F.YEAR] = year
         is_ip = rec.get("type") == "ip"
         try:
             doc = services.render_contract(data, is_ip)
@@ -685,10 +663,11 @@ class ContractPageQt(_DocPageBaseQt):
                 return
 
             data = dict(rec.get("fields", {}))
+            day, month, year = self.date_field.ymd()
             data[F.NUMBER] = self.number_entry.text().strip()
-            data[F.DAY] = self.day_entry.text().strip()
-            data[F.MONTH] = self.month_combo.currentText().strip()
-            data[F.YEAR] = self.year_combo.currentText().strip()
+            data[F.DAY] = day
+            data[F.MONTH] = month
+            data[F.YEAR] = year
             is_ip = rec.get("type") == "ip"
 
             errors = services.validate_contract_fields(data, is_ip)
@@ -698,7 +677,7 @@ class ContractPageQt(_DocPageBaseQt):
                 if errors.get(F.NUMBER):
                     self.number_entry.setFocus()
                 elif errors.get(F.DAY):
-                    self.day_entry.setFocus()
+                    self.date_field.setFocus()
                 app.alert(
                     app.window, "Ошибки в данных",
                     "Проверьте подсвеченные поля:\n\n"
@@ -752,11 +731,10 @@ class ContractPageQt(_DocPageBaseQt):
     def form_signature(self) -> tuple | None:
         """Номер и дата договора (выбор контрагента не входит, п. 4.4)."""
         try:
+            day, month, year = self.date_field.ymd()
             return (
                 self.number_entry.text(),
-                self.day_entry.text(),
-                self.month_combo.currentText(),
-                self.year_combo.currentText(),
+                day, month, year,
             )
         except Exception as exc:
             self.log.warning(

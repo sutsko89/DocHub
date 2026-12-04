@@ -467,8 +467,7 @@ def test_preview_matches_golden_spec_ooo(controller, seeded_party):
     """Печатная форма из сборки страницы совпадает с golden spec_ooo.json."""
     flow = controller.spec_flow
     # Параметры golden-образца (render_helpers.spec_rec): день/месяц/поля.
-    flow.day_entry.setText("15")
-    flow.month_combo.setCurrentText("января")
+    flow.date_field.set_parts(day=15, month="января")
     fill_number(controller, "12")
     flow.prices_entry.setText("")
     flow.delivery_term_entry.setText("10 дней")
@@ -515,8 +514,7 @@ def test_save_creates_file_in_party_folder_and_registry_record(
     flow = controller.spec_flow
     fill_item(controller)
     fill_number(controller, "12")
-    flow.day_entry.setText("10")
-    flow.month_combo.setCurrentText("января")
+    flow.date_field.set_parts(day=10, month="января")
     monkeypatch.setattr(lifecycle_qt, "documents_dir",
                         lambda app: str(tmp_path))  # шов сохранения (пост-M8: party_documents_dir → lifecycle_qt)
     flow.save_spec()
@@ -833,8 +831,7 @@ def test_spec_printed_form_has_pages_footer(controller, seeded_party):
     flow = controller.spec_flow
     fill_item(controller)
     fill_number(controller, "12")
-    flow.day_entry.setText("15")
-    flow.month_combo.setCurrentText("января")
+    flow.date_field.set_parts(day=15, month="января")
     rec = flow.build_document_record()
     doc = services.build_record_docx(rec, controller.store)
     footer = doc.sections[0].footer.paragraphs

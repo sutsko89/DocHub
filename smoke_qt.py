@@ -656,7 +656,7 @@ check(ctrl.additional_flow.party_combo.currentText()
       == ctrl.contract_flow.party_combo.currentText(),
       "M6/п. 4.2: выбор контрагента перенесён на страницу доп. соглашения")
 ctrl.contract_flow.number_entry.setText("601")
-ctrl.contract_flow.day_entry.setText("10")
+ctrl.contract_flow.date_field.set_parts(day=10)
 qapp.processEvents()
 ctrl.contract_flow.preview_timer.stop()
 ctrl.contract_flow.render_preview()

@@ -58,7 +58,9 @@ from document_builder import (
     prices_valid_until_default, spec_total,
     unfilled_placeholders,
 )
-from document_page_qt import year_choices
+from document_page_qt import year_choices  # noqa: F401 — re-export этапа 4
+import date_field_qt
+from date_field_qt import DateFieldQt
 
 from spec_table_qt import SpecTableQt
 
@@ -219,28 +221,14 @@ class SpecPageController:
         card_spec.grid.addWidget(self.number_error, 2, 0)
 
         date_label = QLabel("Дата", card_spec)
-        date_row = QHBoxLayout()
-        self.day_entry = QLineEdit(card_spec)
-        self.day_entry.setPlaceholderText("число")
-        self.day_entry.setMaxLength(2)
-        self.day_entry.setFixedWidth(56)
-        self.month_combo = QComboBox(card_spec)
-        self.month_combo.addItems(list(MONTHS_GENITIVE))
-        self.month_combo.setCurrentText(MONTHS_GENITIVE[datetime.now().month - 1])
-        # Выбор года (2.32.0, задача 2): в печатной форме дата спецификации
-        # шла с вшитым годом шаблона — теперь год выбирается явно.
-        self.year_combo = QComboBox(card_spec)
-        self.year_combo.addItems(year_choices())
-        self.year_combo.setCurrentText(str(datetime.now().year))
-        today_button = QPushButton("Сегодня", card_spec)
-        today_button.clicked.connect(self._fill_today)
-        date_row.addWidget(self.day_entry)
-        date_row.addWidget(QLabel("число", card_spec))
-        date_row.addWidget(self.month_combo, 1)
-        date_row.addWidget(self.year_combo)
-        date_row.addWidget(today_button)
+        # Редизайн UI (этап 4): единое поле даты с календарём; действие
+        # «Сегодня» — кнопка внутри календаря (согласованное поведенческое
+        # изменение). Строки печатной формы прежние: день, месяц в
+        # родительном падеже, год (extra spec_day/spec_month/spec_year).
+        self.date_field = DateFieldQt(card_spec)
+        self.date_field.changed.connect(self.on_spec_changed)
         card_spec.grid.addWidget(date_label, 3, 0)
-        card_spec.grid.addLayout(date_row, 4, 0)
+        card_spec.grid.addWidget(self.date_field, 4, 0)
 
         # Карточка «Условия поставки».
         card_terms = self._card("Условия поставки")
@@ -624,9 +612,7 @@ class SpecPageController:
         data = dict(party.get("fields", {}))
         items = self.table.get_items()
         number = self.number_entry.text().strip() or "б/н"
-        day = self.day_entry.text().strip()
-        month = self.month_combo.currentText().strip()
-        year = self.year_combo.currentText().strip()
+        day, month, year = self.date_field.ymd()
         total = spec_total(items)
         return {
             "kind": storage.KIND_SPEC,
@@ -707,11 +693,8 @@ class SpecPageController:
         self.update_spec_totals()
 
     def _fill_today(self) -> None:
-        """Кнопка «Сегодня»: день, месяц и год текущей даты (Tk _fill_date)."""
-        today = datetime.now()
-        self.day_entry.setText(str(today.day))
-        self.month_combo.setCurrentText(MONTHS_GENITIVE[today.month - 1])
-        self.year_combo.setCurrentText(str(today.year))
+        """Кнопка «Сегодня» (внутри календаря): текущая дата (Tk _fill_date)."""
+        self.date_field.set_today()
 
     # ------------------------------------------------------------------ #
     #  Ошибка поля номера (подсветка, Tk-паритет п. 4.4)
@@ -762,11 +745,10 @@ class SpecPageController:
         (аудит 2.0.1), а не «чистой».
         """
         try:
+            day, month, year = self.date_field.ymd()
             return (
                 self.number_entry.text(),
-                self.day_entry.text(),
-                self.month_combo.currentText(),
-                self.year_combo.currentText(),
+                day, month, year,
                 self.delivery_term_entry.text(),
                 self.payment_terms_entry.text(),
                 self.delivery_basis_entry.text(),
@@ -867,9 +849,8 @@ class SpecPageController:
             # дособираем синхронно, чтобы текст записи был актуальным.
             self.flush_spec_preview()
             text = self.preview_text.toPlainText().strip()
-            date_text = (
-                f"{self.day_entry.text().strip()} "
-                f"{self.month_combo.currentText().strip()}"
+            date_text = " ".join(
+                part for part in self.date_field.ymd()[:2] if part
             ).strip()
             if not self.confirm_document_duplicate(party["id"], number, date_text):
                 return

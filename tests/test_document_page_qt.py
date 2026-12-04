@@ -148,7 +148,7 @@ def test_contract_preview_renders_from_template(controller, seeded_party, qapp):
     """Предпросмотр договора — печатная форма из шаблона (сценарий Г #4)."""
     flow = controller.contract_flow
     flow.number_entry.setText("516")
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     controller.select_page("contract")
     render_once(controller, qapp)
     text = flow.preview_text.toPlainText()
@@ -319,7 +319,7 @@ def test_save_contract_validation_highlights_number(controller, seeded_party,
                                                     stub_dialogs):
     controller.select_page("contract")
     flow = controller.contract_flow
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     before = len([d for d in controller.store.documents
                   if d.get("kind") == storage.KIND_CONTRACT])
     flow.save_contract()
@@ -342,8 +342,8 @@ def test_save_contract_writes_file_and_record(controller, seeded_party,
     """
     flow = controller.contract_flow
     flow.number_entry.setText("517")
-    flow.day_entry.setText("10")
-    flow.year_combo.setCurrentText("2027")
+    flow.date_field.set_parts(day=10)
+    flow.date_field.set_parts(year=2027)
     redirect_docs_dir(flow, tmp_path)
     opened: list[str] = []
     monkeypatch.setattr(flow.app, "open_file", lambda p: opened.append(p) or True)
@@ -376,7 +376,7 @@ def test_save_contract_and_open_opens_word(controller, seeded_party,
     """Кнопка «Сохранить и открыть»: файл записан и открыт в Word (2.32.0)."""
     flow = controller.contract_flow
     flow.number_entry.setText("518")
-    flow.day_entry.setText("11")
+    flow.date_field.set_parts(day=11)
     redirect_docs_dir(flow, tmp_path)
     opened: list[str] = []
     monkeypatch.setattr(flow.app, "open_file", lambda p: opened.append(p) or True)
@@ -396,7 +396,7 @@ def test_footer_save_and_open_button_dispatches_open_after(controller,
     """Футер: «Сохранить и открыть» зовёт save(open_after=True) (2.32.0)."""
     flow = controller.contract_flow
     flow.number_entry.setText("519")
-    flow.day_entry.setText("12")
+    flow.date_field.set_parts(day=12)
     redirect_docs_dir(flow, tmp_path)
     monkeypatch.setattr(flow.app, "open_file", lambda p: True)
     controller.select_page("contract")
@@ -414,7 +414,7 @@ def test_save_contract_duplicate_number_requires_confirmation(
     """Повтор номера у того же контрагента — подтверждение (п. 4.1)."""
     flow = controller.contract_flow
     flow.number_entry.setText("520")
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     redirect_docs_dir(flow, tmp_path)
     flow.save_contract()
     count520 = lambda: len([d for d in controller.store.documents
@@ -444,7 +444,7 @@ def test_save_contract_def4_rollback_honest_message(controller, seeded_party,
     """Сбой записи реестра: файл удалён, запись не добавлена (DEF-4)."""
     flow = controller.contract_flow
     flow.number_entry.setText("521")
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     redirect_docs_dir(flow, tmp_path)
 
     def failing_save():
@@ -647,7 +647,7 @@ def test_ctrl_s_saves_contract_page(controller, seeded_party, monkeypatch,
     controller.select_page("contract")
     flow = controller.contract_flow
     flow.number_entry.setText("522")
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     redirect_docs_dir(flow, tmp_path)
     controller.save_current_page()
     assert [d for d in controller.store.documents
@@ -662,7 +662,7 @@ def test_save_contract_refreshes_registry(controller, seeded_party, tmp_path):
     controller.select_page("contract")
     flow = controller.contract_flow
     flow.number_entry.setText("523")
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     redirect_docs_dir(flow, tmp_path)
     controller.registry_flow._registry_rendered = False
     flow.save_contract()
@@ -689,7 +689,7 @@ def test_contract_preview_is_html_layout(controller, seeded_party, qapp):
     """Предпросмотр — HTML-разметка шаблона: шапка по центру, как в Word."""
     flow = controller.contract_flow
     flow.number_entry.setText("516")
-    flow.day_entry.setText("10")
+    flow.date_field.set_parts(day=10)
     controller.select_page("contract")
     render_once(controller, qapp)
     html = flow.preview_text.toHtml().lower()

@@ -297,17 +297,41 @@ check(app_common.load_settings().get("theme") == "light", "тема: возвр�
 # ---------- 7b. Компоновка форм: две панели ↔ вкладки (редизайн UI) ----------
 # Порог app_common.DUAL_PANE_MIN_WIDTH по рабочей ширине страницы
 # (окно − сайдбар 210 − отступы 48): 1280→1022 — панели, 1120→862 — вкладки.
+# Экран CI-раннера Windows уже 1280 лог. px — окно обрезается до 1120
+# (Qt warning QWindowsWindow::setGeometry on "HyperVMonitor", CI #83),
+# поэтому широкая ширина берётся по достижимому максимуму экрана; при
+# рабочей ширине ниже порога контракт проверяется «режим соответствует
+# фактической ширине», а видимость колонки «Поля» — в обоих режимах.
 # После _spin_for (первый exec) offscreen-платформа сообщает окно скрытым —
 # перепоказ, чтобы Resize доставлялся страницам.
 ctrl.window.show()
 qt_app.processEvents()
+# Обрезка запрошенного размера — поведение Windows (экран раннера уже
+# 1280: окно ужимается до минимума 1120, CI #83); на Linux/offscreen
+# окна могут быть больше экрана — остаётся полный BASE.
+if sys.platform == "win32":
+    _wide = min(mq.BASE_WIDTH,
+                ctrl.window.screen().availableGeometry().width() - 32)
+else:
+    _wide = mq.BASE_WIDTH
+ctrl.window.resize(_wide, mq.BASE_HEIGHT)
+qt_app.processEvents()
 ctrl.select_page("contract")
-check(ctrl.contract_flow.form_body.mode == "panes",
-      "компоновка: базовое окно 1280 — две панели (рабочая 1022 ≥ 920)")
-check(ctrl.contract_flow.form_body._fields.isVisible()
-      and ctrl.contract_flow.form_body._preview.isVisible(),
-      "компоновка: обе панели договора видимы после возврата из вкладок "
-      "(регрессия «пустой страницы» 04.12.2026)")
+if ctrl.contract_flow.page.width() - 48 >= app_common.DUAL_PANE_MIN_WIDTH:
+    check(ctrl.contract_flow.form_body.mode == "panes",
+          "компоновка: широкое окно — две панели (рабочая ≥ 920)")
+    check(ctrl.contract_flow.form_body._fields.isVisible()
+          and ctrl.contract_flow.form_body._preview.isVisible(),
+          "компоновка: обе панели договора видимы после возврата из вкладок "
+          "(регрессия «пустой страницы» 04.12.2026)")
+    check(ctrl.contract_flow.form_body._fields.x()
+          < ctrl.contract_flow.form_body._preview.x(),
+          "компоновка: колонки рядом — поля слева, предпросмотр справа")
+else:
+    check(ctrl.contract_flow.form_body.mode == "tabs",
+          "компоновка: экран ниже порога — вкладки (режим по ширине)")
+    check(ctrl.contract_flow.form_body._fields.isVisible(),
+          "компоновка: колонка «Поля» видна текущей вкладкой (04.12.2026)")
 ctrl.window.resize(mq.MIN_WINDOW_WIDTH, mq.MIN_WINDOW_HEIGHT)
 qt_app.processEvents()
 check(ctrl.contract_flow.form_body.mode == "tabs"
@@ -319,19 +343,28 @@ ctrl.select_page("spec")
 check(ctrl.spec_flow.form_body.mode == "tabs"
       and ctrl.spec_flow.form_body.tabs.tabText(1) == "Позиции и печатная форма",
       "компоновка: спецификация — «Поля»/«Позиции и печатная форма»")
-ctrl.window.resize(mq.BASE_WIDTH, mq.BASE_HEIGHT)
+ctrl.window.resize(_wide, mq.BASE_HEIGHT)
 qt_app.processEvents()
-check(ctrl.spec_flow.form_body.mode == "panes",
-      "компоновка: возврат к базовому окну — панели")
-check(ctrl.spec_flow.form_body._fields.isVisible()
-      and ctrl.spec_flow.form_body._preview.isVisible(),
-      "компоновка: панели спецификации видимы после возврата из вкладок")
+if ctrl.spec_flow.page.width() - 48 >= app_common.DUAL_PANE_MIN_WIDTH:
+    check(ctrl.spec_flow.form_body.mode == "panes",
+          "компоновка: возврат к широкому окну — панели")
+    check(ctrl.spec_flow.form_body._fields.isVisible()
+          and ctrl.spec_flow.form_body._preview.isVisible(),
+          "компоновка: панели спецификации видимы после возврата из вкладок")
+else:
+    check(ctrl.spec_flow.form_body.mode == "tabs",
+          "компоновка: экран ниже порога — спецификация остаётся во вкладках")
 ctrl.select_page("contract")
-check(ctrl.contract_flow.form_body.mode == "panes",
-      "компоновка: договор после смены режимов — панели")
-check(ctrl.contract_flow.form_body._fields.isVisible()
-      and ctrl.contract_flow.form_body._preview.isVisible(),
-      "компоновка: панели договора видимы после повторной смены режимов")
+if ctrl.contract_flow.page.width() - 48 >= app_common.DUAL_PANE_MIN_WIDTH:
+    check(ctrl.contract_flow.form_body.mode == "panes",
+          "компоновка: договор после смены режимов — панели")
+    check(ctrl.contract_flow.form_body._fields.isVisible()
+          and ctrl.contract_flow.form_body._preview.isVisible(),
+          "компоновка: панели договора видимы после повторной смены режимов")
+else:
+    check(ctrl.contract_flow.form_body.mode == "tabs"
+          and ctrl.contract_flow.form_body._fields.isVisible(),
+          "компоновка: договор на узком экране — вкладки, колонка «Поля» видна")
 ctrl.select_page("spec")
 
 # ---------- 8. Выход: закрытие окна завершает цикл событий ----------

@@ -121,10 +121,11 @@ def test_panes_are_side_by_side_columns(qapp):
     складывались в вертикальную стопку и поля сжимались в узкую полосу;
     арифметика порога (320+560+16=896≤920) осмысленна только для
     горизонтального размещения, до редизайна был QHBoxLayout.
+    Окно 1000x400 — помещается на экране CI-раннера (< 1120).
     """
     body, fields, preview = _make_body(qapp)
-    body.update_width(1022)
-    body.resize(1022, 500)
+    body.update_width(952)  # эквивалент рабочей ширины страницы 1000
+    body.resize(1000, 400)
     body.show()
     qapp.processEvents()
     assert body.mode == "panes"
@@ -175,21 +176,57 @@ def _page_form_body(controller, key):
     return getattr(controller, f"{key}_flow").form_body
 
 
+def _achievable_wide(controller):
+    """Ширина окна, достижимая на текущем экране (без обрезки оконным менеджером).
+
+    Обрезка запрошенного размера — поведение Windows: экран CI-раннера
+    уже 1280 лог. px, resize(BASE) обрезается до минимума 1120 (Qt
+    warning QWindowsWindow::setGeometry on "HyperVMonitor", CI #83), и
+    режим «панели» на таком экране физически недостижим. На Linux/
+    offscreen оконный менеджер размеры не обрезает — окна могут быть
+    больше экрана, поэтому там остаётся полный BASE (панельный режим
+    продолжает покрываться на локальных прогонах и в Linux-CI).
+    """
+    if sys.platform == "win32":
+        avail = controller.window.screen().availableGeometry().width()
+        return min(main_qt.BASE_WIDTH, avail - 32)
+    return main_qt.BASE_WIDTH
+
+
+def _assert_mode_matches_width(body, page):
+    """Контракт порога: режим соответствует фактической рабочей ширине.
+
+    Вместо привязки к номинальной ширине окна (экраны разные) — к ширине
+    страницы: рабочая ≥ 920 — панели, ниже — вкладки. Ошибка в любую
+    сторону (режим не совпал с шириной) — падение теста.
+    """
+    working = page.width() - 48
+    if working >= app_common.DUAL_PANE_MIN_WIDTH:
+        assert body.mode == "panes", (
+            f"рабочая {working} ≥ 920 — ожидались панели, режим {body.mode}")
+    else:
+        assert body.mode == "tabs", (
+            f"рабочая {working} < 920 — ожидались вкладки, режим {body.mode}")
+
+
 def test_default_window_shows_panes(qapp, appdata, monkeypatch):
-    """Базовое окно 1280: рабочая ширина 1280−210−48=1022 ≥ 920 — панели."""
+    """Широкое окно: режим соответствует фактической рабочей ширине.
+
+    Базовое окно 1280 даёт рабочую 1280−210−48=1022 ≥ 920 — панели;
+    на экране CI-раннера (уже 1280, окно обрезается до 1120 — CI #83)
+    та же проверка честно ожидает вкладки по фактической ширине.
+    """
     monkeypatch.setattr(qt_dialogs, "confirm", lambda *a, **k: True)
     monkeypatch.setattr(qt_dialogs, "alert", lambda *a, **k: None)
     monkeypatch.setattr(qt_dialogs, "choice", lambda *a, **k: None)
     controller = main_qt.AppController(qapp)
     controller.window.show()  # иначе страницы не получают Resize
-    controller.window.resize(main_qt.BASE_WIDTH, main_qt.BASE_HEIGHT)
+    controller.window.resize(_achievable_wide(controller), main_qt.BASE_HEIGHT)
     controller.select_page("contract")
     qapp.processEvents()
     try:
         body = _page_form_body(controller, "contract")
-        assert body.mode == "panes"
-        working = controller.contract_flow.page.width() - 48
-        assert working >= app_common.DUAL_PANE_MIN_WIDTH
+        _assert_mode_matches_width(body, controller.contract_flow.page)
     finally:
         _teardown(controller)
 
@@ -227,9 +264,12 @@ def test_resize_switches_mode_back(qapp, appdata, monkeypatch):
         flow = controller.contract_flow
         flow.number_entry.setText("721")
         assert _page_form_body(controller, "contract").mode == "tabs"
-        controller.window.resize(main_qt.BASE_WIDTH, main_qt.BASE_HEIGHT)
+        controller.window.resize(_achievable_wide(controller), main_qt.BASE_HEIGHT)
         qapp.processEvents()
-        assert _page_form_body(controller, "contract").mode == "panes"
+        # Режим обязан соответствовать фактической ширине (на узком экране
+        # CI-раннера панели недостижимы — окно обрезается, CI #83).
+        _assert_mode_matches_width(_page_form_body(controller, "contract"),
+                                   flow.page)
         assert flow.number_entry.text() == "721", "поля не пересоздавались"
     finally:
         _teardown(controller)
@@ -253,22 +293,25 @@ def test_spec_tabs_labels_and_threshold(qapp, appdata, monkeypatch):
         # Таблица позиций жива во вкладке (не пересоздана).
         assert controller.spec_flow.table is not None
         assert controller.spec_flow.table.rowCount() >= 1
-        controller.window.resize(main_qt.BASE_WIDTH, main_qt.BASE_HEIGHT)
+        controller.window.resize(_achievable_wide(controller), main_qt.BASE_HEIGHT)
         qapp.processEvents()
-        assert body.mode == "panes"
+        # Режим обязан соответствовать фактической ширине (узкий экран
+        # CI-раннера не даёт панелей — окно обрезается, CI #83).
+        _assert_mode_matches_width(body, controller.spec_flow.page)
     finally:
         _teardown(controller)
 
 
 def test_contract_page_widgets_visible_at_base_window(qapp, appdata,
                                                       monkeypatch):
-    """Жалоба 04.12.2026: базовое окно 1280 — форма договора видимая.
+    """Жалоба 04.12.2026: форма договора видимая при любом достижении экрана.
 
     Маршрут пользователя: каркас собран при ширине 0 (режим «вкладки»),
     первое открытие широкого окна переводит страницу в «панели».
-    Проверяется фактическая видимость колонок и поля ввода, а не только
-    выбранный режим. Контрагент посеян — показывается форма, а не пустое
-    состояние «Сначала добавьте контрагента».
+    Ключевой контракт — поле ввода видно при ЛЮБОЙ компоновке: колонка
+    «Поля» в панельном режиме, текущая вкладка «Поля» в вкладочном
+    (на экране CI-раннера панели недостижимы — окно обрезается, CI #83).
+    Контрагент посеян — показывается форма, а не пустое состояние.
     """
     monkeypatch.setattr(qt_dialogs, "confirm", lambda *a, **k: True)
     monkeypatch.setattr(qt_dialogs, "alert", lambda *a, **k: None)
@@ -284,15 +327,25 @@ def test_contract_page_widgets_visible_at_base_window(qapp, appdata,
                      controller.additional_flow):
             flow.refresh_parties()
         controller.window.show()  # иначе страницы не получают Resize
-        controller.window.resize(main_qt.BASE_WIDTH, main_qt.BASE_HEIGHT)
+        controller.window.resize(_achievable_wide(controller),
+                                 main_qt.BASE_HEIGHT)
         controller.select_page("contract")
         qapp.processEvents()
         body = _page_form_body(controller, "contract")
-        assert body.mode == "panes"
-        assert body._fields.isVisible(), "колонка «Поля» не видима"
-        assert body._preview.isVisible(), "колонка «Предпросмотр» не видима"
         assert controller.contract_flow.number_entry.isVisible(), \
             "поле ввода не видимо — страница выглядит пустой"
+        working = controller.contract_flow.page.width() - 48
+        if working >= app_common.DUAL_PANE_MIN_WIDTH:
+            assert body.mode == "panes"
+            assert body._fields.isVisible(), "колонка «Поля» не видима"
+            assert body._preview.isVisible(), "колонка «Предпросмотр» не видима"
+            assert body._fields.x() < body._preview.x(), \
+                "колонки должны стоять рядом, не в стопку"
+        else:
+            # Экран ниже порога: колонка «Поля» — текущая вкладка.
+            assert body.mode == "tabs"
+            assert body._fields.isVisible(), \
+                "текущая вкладка «Поля» не видима — страница выглядит пустой"
     finally:
         _teardown(controller)
 

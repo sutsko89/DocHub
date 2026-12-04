@@ -101,15 +101,35 @@ def test_nav_sections_mirror_tk_pages(controller):
     ]
     qt_keys = [key for key, _title, _stage in main_qt.NAV_PAGES]
     assert qt_keys == tk_keys
-    rows = [
-        controller.nav.item(row).data(Qt.ItemDataRole.UserRole)
-        for row in range(controller.nav.count())
-    ]
-    assert rows == tk_keys
+    # Панель строится по NAV_ORDER (визуальный порядок редизайна): состав
+    # ключей тот же, порядок другой — «Реестр» первым (см. NAV_ORDER).
+    assert sorted(controller.nav.keys()) == sorted(tk_keys)
 
 
-def test_default_page_is_spec(controller):
-    assert controller.current_page == main_qt.DEFAULT_PAGE == "spec"
+def test_nav_panel_visual_order_is_grouped(controller):
+    """Редизайн UI: визуальный порядок отделён от NAV_PAGES.
+
+    «Реестр» первым (точка входа в данные), затем подпись группы
+    «Создать» и четыре команды создания, тонкая линия, «Настройки»
+    последними. Состав ключей тот же — расхождение с NAV_PAGES
+    исключено по построению (NavPanel строится по NAV_ORDER).
+    """
+    assert tuple(controller.nav.keys()) == main_qt.NAV_ORDER
+    assert main_qt.NAV_ORDER[0] == "registry"
+    assert main_qt.NAV_ORDER[-1] == "settings"
+    caption = controller.nav.findChild(QLabel, "navGroupCaption")
+    assert caption is not None and caption.text() == "Создать"
+    assert controller.nav.findChild(QFrame, "navSeparator") is not None
+    for key in main_qt.NAV_CREATE_GROUP:
+        button = controller.nav.button(key)
+        assert button is not None, key
+        assert button.text() == main_qt.NAV_TITLE_BY_KEY[key], key
+
+
+def test_default_page_is_registry(controller):
+    # Редизайн UI: приложение открывается «Реестром» (было «spec» — CP1)
+    assert controller.current_page == main_qt.DEFAULT_PAGE == "registry"
+    assert controller.nav.checked_key() == "registry"
 
 
 def test_footer_save_button_follows_page(controller):
@@ -226,8 +246,7 @@ def test_select_page_switches_stack_and_nav(controller):
     controller.select_page("registry")
     assert controller.current_page == "registry"
     assert controller.stack.currentWidget() is controller.pages["registry"]
-    current = controller.nav.currentItem()
-    assert current.data(Qt.ItemDataRole.UserRole) == "registry"
+    assert controller.nav.checked_key() == "registry"
     controller.select_page("nonexistent")  # неизвестный ключ — без изменения
     assert controller.current_page == "registry"
 

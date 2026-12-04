@@ -49,9 +49,8 @@ if sys.platform != "win32" and not os.environ.get("DISPLAY"):
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-    QListWidgetItem, QMainWindow, QPushButton, QStackedWidget, QVBoxLayout,
-    QWidget,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QMainWindow, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 import app_common
@@ -88,10 +87,16 @@ BASE_HEIGHT = 740
 MIN_WINDOW_WIDTH = 1120
 MIN_WINDOW_HEIGHT = 620
 
-DEFAULT_PAGE = "spec"  # живая страница CP1 (M3); остальные — плейсхолдеры
+# Стартовый раздел (редизайн UI): приложение открывается «Реестром» —
+# списком уже накопленных контрагентов и документов; создание документов —
+# через группу «Создать» в панели разделов. Прежнее «spec» — наследие
+# контрольной точки CP1 (M3), когда остальные страницы были плейсхолдерами.
+DEFAULT_PAGE = "registry"
 
 # Разделы панели: те же ключи, что у Tk NAV_PAGES (main.py), плюс этап
-# миграции, на котором раздел станет живым. Подписи — из Tk-версии.
+# миграции, на котором раздел стал живым. Подписи — из Tk-версии.
+# Состав и порядок ключей заморожены как эталон паритета 2.28.2 —
+# их не менять; визуальный порядок панели задаёт NAV_ORDER отдельно.
 NAV_PAGES = (
     ("counterparty", "Добавить контрагента", "M4"),
     ("contract", "Договор поставки", "M6"),
@@ -100,6 +105,18 @@ NAV_PAGES = (
     ("registry", "Реестр", "M5"),
     ("settings", "Настройки", "M6"),
 )
+
+#: Подписи разделов по ключу (панель навигации, тесты).
+NAV_TITLE_BY_KEY = {key: title for key, title, _stage in NAV_PAGES}
+
+#: Визуальный порядок панели разделов (редизайн UI): «Реестр» первым —
+# точка входа в накопленные данные; далее подпись группы «Создать» с
+# четырьмя командами создания; тонкая линия; «Настройки» в конце.
+#: Ключи те же, что в NAV_PAGES — расхождение исключено по построению.
+NAV_ORDER = ("registry", "counterparty", "contract", "additional", "spec", "settings")
+
+#: Команды группы «Создать» (подпись ставится перед первым пунктом).
+NAV_CREATE_GROUP = ("counterparty", "contract", "additional", "spec")
 
 TOAST_TIMEOUT_MS = 9000  # как в Tk-версии (main._notify)
 STORE_WARNING_DELAY_MS = 300  # алерт после построения окна, как в Tk
@@ -124,6 +141,118 @@ FOOTER_SAVE_LABELS = {
 # вторая кнопка «Сохранить и открыть».
 FOOTER_SAVE_OPEN_PAGES = ("contract", "additional", "spec")
 FOOTER_SAVE_OPEN_LABEL = "Сохранить и открыть"
+
+
+class NavPanel(QWidget):
+    """Панель разделов: сгруппированный столбец команд (редизайн UI).
+
+    Замена плоского QListWidget: ширина 210 логических пикселей,
+    «Реестр» первым, подпись группы «Создать» перед четырьмя командами
+    создания, тонкая линия перед «Настройками». Активный пункт —
+    спокойная серая заливка (роль sidebar_active); цвета — только роли
+    qt_theme, хардкод запрещён.
+
+    Визуальный порядок задаёт NAV_ORDER и не обязан совпадать с
+    NAV_PAGES (состав ключей заморожен контрактом паритета 2.28.2).
+
+    Клавиатура сохранена от QListWidget: Tab/Shift+Tab переносит фокус,
+    стрелки Up/Down — переход между пунктами в визуальном порядке,
+    Enter/Space активирует пункт (нативная механика QPushButton).
+    """
+
+    def __init__(self, on_navigate) -> None:
+        super().__init__()
+        self.on_navigate = on_navigate
+        self.setObjectName("navPanel")
+        self.setFixedWidth(210)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(2)
+        self._items: dict[str, QPushButton] = {}
+        for key in NAV_ORDER:
+            if key == NAV_CREATE_GROUP[0]:
+                caption = QLabel("Создать", self)
+                caption.setObjectName("navGroupCaption")
+                layout.addWidget(caption)
+            if key == "settings":
+                separator = QFrame(self)
+                separator.setObjectName("navSeparator")
+                separator.setFixedHeight(1)
+                layout.addWidget(separator)
+            button = QPushButton(NAV_TITLE_BY_KEY[key], self)
+            button.setObjectName("navItem")
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda _checked=False, k=key: self.on_navigate(k)
+            )
+            layout.addWidget(button)
+            self._items[key] = button
+        layout.addStretch(1)
+
+    # ------------------------------------------------------------------ #
+    #  Состав панели (тесты и каркас)
+    # ------------------------------------------------------------------ #
+    def keys(self) -> tuple:
+        """Ключи разделов в визуальном порядке панели."""
+        return tuple(self._items)
+
+    def count(self) -> int:
+        """Число команд-разделов (без подписи группы и разделителя)."""
+        return len(self._items)
+
+    def button(self, key: str) -> "QPushButton | None":
+        """Кнопка раздела по ключу (тесты, подсветка, фокус)."""
+        return self._items.get(key)
+
+    def checked_key(self) -> "str | None":
+        """Ключ текущего (подсвеченного) раздела или None."""
+        for key, button in self._items.items():
+            if button.isChecked():
+                return key
+        return None
+
+    def select(self, key: str) -> None:
+        """Подсветка раздела без навигации (программная смена страницы).
+
+        Сигнал clicked не эмитится — guard несохранённых не задваивается;
+        снятие подсветки с прежнего пункта делает autoExclusive.
+        """
+        button = self._items.get(key)
+        if button is None or button.isChecked():
+            return
+        button.blockSignals(True)
+        try:
+            button.setChecked(True)
+        finally:
+            button.blockSignals(False)
+
+    def focus_tree(self) -> None:
+        """Фокус в активный пункт (Ctrl+F-маршруты клавиатуры, тесты)."""
+        key = self.checked_key() or NAV_ORDER[0]
+        button = self._items.get(key)
+        if button is not None:
+            button.setFocus(Qt.FocusReason.KeyboardFocusReason)
+
+    # ------------------------------------------------------------------ #
+    #  Клавиатура: стрелки между пунктами (паритет QListWidget)
+    # ------------------------------------------------------------------ #
+    def keyPressEvent(self, event) -> None:  # noqa: N802 — имя Qt
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            buttons = [self._items[key] for key in NAV_ORDER]
+            focus = QApplication.focusWidget()
+            try:
+                index = buttons.index(focus)
+            except ValueError:
+                index = 0 if event.key() == Qt.Key.Key_Down else len(buttons) - 1
+            step = 1 if event.key() == Qt.Key.Key_Down else -1
+            buttons[(index + step) % len(buttons)].setFocus(
+                Qt.FocusReason.KeyboardFocusReason,
+            )
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class MainWindow(QMainWindow):
@@ -279,15 +408,7 @@ class AppController:
         body_layout.setSpacing(0)
         root_layout.addLayout(body_layout, 1)
 
-        self.nav = QListWidget(central)
-        self.nav.setObjectName("navPanel")
-        self.nav.setFixedWidth(210)
-        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        for key, title, _stage in NAV_PAGES:
-            item = QListWidgetItem(title)
-            item.setData(Qt.ItemDataRole.UserRole, key)
-            self.nav.addItem(item)
-        self.nav.currentItemChanged.connect(self._on_nav_changed)
+        self.nav = NavPanel(self._navigate_to)
         body_layout.addWidget(self.nav)
 
         self.stack = QStackedWidget(central)
@@ -380,20 +501,22 @@ class AppController:
     # ------------------------------------------------------------------ #
     #  Навигация и защита несохранённых данных (п. 4.4, M3)
     # ------------------------------------------------------------------ #
-    def _on_nav_changed(self, current: QListWidgetItem, previous) -> None:
-        if current is None:
-            return
-        key = current.data(Qt.ItemDataRole.UserRole)
-        if key not in self.pages:
+    def _navigate_to(self, key: str) -> None:
+        """Клик/Enter/Space по пункту панели разделов.
+
+        Контракт прежнего _on_nav_changed: уход со страницы с
+        несохранёнными данными — через подтверждение (п. 4.4); при отказе
+        подсветка откатывается на прежний раздел без повторного guard'а.
+        """
+        if key not in self.pages or key == self.current_page:
             return
         if not self.confirm_leave_page():
-            # Отказ — остаёмся на прежнем разделе: выделение откатывается
-            # без повторного срабатывания guard'а.
-            if previous is not None:
-                self.nav.blockSignals(True)
-                self.nav.setCurrentItem(previous)
-                self.nav.blockSignals(False)
+            self.nav.select(self.current_page)
             return
+        self._activate_page(key)
+
+    def _activate_page(self, key: str) -> None:
+        """Смена раздела после guard'а: стек, футер, точечные хуки страниц."""
         self.current_page = key
         self.stack.setCurrentWidget(self.pages[key])
         self._update_footer()
@@ -422,24 +545,9 @@ class AppController:
             return
         if key != self.current_page and not self.confirm_leave_page():
             return
-        self.current_page = key
-        self.stack.setCurrentWidget(self.pages[key])
-        self._update_footer()
-        for row in range(self.nav.count()):
-            item = self.nav.item(row)
-            if item.data(Qt.ItemDataRole.UserRole) == key:
-                self.nav.blockSignals(True)
-                self.nav.setCurrentItem(item)
-                self.nav.blockSignals(False)
-                break
-        if key == "spec" and getattr(self, "spec_flow", None):
-            self.spec_flow.on_page_open()
-        if key == "registry" and getattr(self, "registry_flow", None):
-            self.registry_flow.on_page_open()
-        if key in ("contract", "additional"):
-            flow = getattr(self, f"{key}_flow", None)
-            if flow is not None:
-                flow.on_page_open()
+        # Подсветка без сигнала: clicked не эмитится, guard не задваивается.
+        self.nav.select(key)
+        self._activate_page(key)
 
     # Синоним с именем Tk-каркаса (привычные имена для будущих страниц).
     _select_page = select_page

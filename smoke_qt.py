@@ -52,7 +52,7 @@ import single_instance
 import storage
 from document_builder import F
 from PySide6.QtCore import QCoreApplication, QEvent, QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit
+from PySide6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QLineEdit
 
 FAILURES: list[str] = []
 _TOTAL_CHECKS = 0
@@ -139,8 +139,20 @@ mq.AppController.open_file = lambda self, file_path: True
 
 check(ctrl.window.windowTitle() == single_instance.WINDOW_TITLE,
       "каркас: заголовок окна совпадает с контрактом single_instance (FindWindow)")
-check(ctrl.nav.count() == len(mq.NAV_PAGES) == 6, "каркас: 6 разделов в панели")
-check(ctrl.current_page == "spec", "каркас: раздел по умолчанию — «Спецификация» (CP1)")
+check(ctrl.nav.count() == len(mq.NAV_PAGES) == 6,
+      "каркас: 6 разделов в панели, состав NAV_PAGES не менялся (паритет 2.28.2)")
+check(tuple(ctrl.nav.keys()) == mq.NAV_ORDER
+      and ctrl.nav.button("registry") is not None,
+      "каркас: визуальный порядок панели — NAV_ORDER (Реестр → Создать → Настройки)")
+check(ctrl.nav.checked_key() == "registry",
+      "каркас: активный пункт панели — «Реестр»")
+check(ctrl.current_page == mq.DEFAULT_PAGE == "registry",
+      "каркас: стартовый раздел — «Реестр» (редизайн UI)")
+_caption = ctrl.nav.findChild(QLabel, "navGroupCaption")
+_separator = ctrl.nav.findChild(QFrame, "navSeparator")
+check(_caption is not None and _caption.text() == "Создать"
+      and _separator is not None,
+      "каркас: подпись группы «Создать» и разделитель в панели навигации")
 check(ctrl.window.minimumSize().width() == mq.MIN_WINDOW_WIDTH
       and ctrl.window.minimumSize().height() == mq.MIN_WINDOW_HEIGHT,
       "каркас: минимальный размер окна 1120×620 (как Tk)")
@@ -361,6 +373,9 @@ check(ctrl.spec_flow.is_form_dirty() is False,
       "CP1: после сохранения форма «чистая» (baseline пересчитан)")
 
 # Защита несохранённых при закрытии (п. 4.4) — на «перезапущенном» каркасе.
+# Редизайн UI: стартовый раздел — «Реестр»; «грязную» форму закрываемого
+# окна надо сначала сделать текущей (guard смотрит на текущую страницу).
+ctrl2.select_page("spec")
 ctrl2.spec_flow.number_entry.setText("2")
 check(ctrl2.spec_flow.is_form_dirty() is True,
       "CP1: правка номера — «грязная» форма")

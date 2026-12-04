@@ -342,25 +342,41 @@ QFrame#footer {{
     background: {c["window"]};
     border-top: 1px solid {c["hairline"]};
 }}
-QListWidget#navPanel {{
+QWidget#navPanel {{
     background: {c["sidebar"]};
-    border: none;
-    outline: none;
+}}
+QPushButton#navItem {{
+    background: transparent;
     color: {c["sidebar_text"]};
+    border: none;
+    border-radius: 8px;
+    padding: 9px 14px;
+    text-align: left;
     font-size: 13px;
 }}
-QListWidget#navPanel::item {{
-    padding: 9px 14px;
-    border-radius: 8px;
-    margin: 2px 8px;
-}}
-QListWidget#navPanel::item:hover {{
+QPushButton#navItem:hover {{
     background: {c["sidebar_hover"]};
     color: {c["chrome_text"]};
 }}
-QListWidget#navPanel::item:selected {{
+QPushButton#navItem:checked {{
     background: {c["sidebar_active"]};
     color: {c["sidebar_text_active"]};
+}}
+QPushButton#navItem:focus {{
+    outline: none;
+}}
+QLabel#navGroupCaption {{
+    color: {c["text_tertiary"]};
+    font-size: 11px;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+    padding: 10px 14px 2px 14px;
+}}
+QFrame#navSeparator {{
+    background: {c["chrome_line"]};
+    border: none;
+    max-height: 1px;
+    margin: 8px 14px;
 }}
 QPushButton {{
     background: {c["card"]};

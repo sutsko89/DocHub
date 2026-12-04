@@ -58,6 +58,9 @@ GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 ITEM_ROWS = ("Кабель ВВГнг 3х2.5", "120", "м", "85,5")
 ITEM_TOTAL_TEXT = "Позиций: 10 · Итого: 10260,00"
 ITEM_TOTAL_TEXT2 = "Позиций: 10 · Итого: 18660,00"
+# Вторая позиция для теста удаления (итог 40 × 210 = 8400).
+ITEM2_ROWS = ("Розетка Schneider Electric", "40", "шт", "210")
+ITEM2_TOTAL_AFTER_DELETE = "Позиций: 9 · Итого: 8400,00"
 DUPLICATE_CONFIRM_CALLS: list = []  # вызовы подтверждения повтора (п. 4.1)
 
 
@@ -70,15 +73,24 @@ def stub_dialogs(monkeypatch):
 
     Контроллеры резолвят qt_dialogs.alert/confirm на каждый вызов —
     подмена видна и через AppController.confirm, и через виджеты.
+    Редизайн UI: choice тоже подменён (диалог удаления позиции
+    «Оставить позицию»/«Удалить позицию №N»); по умолчанию — None
+    (Escape: ничего не удалять), значение задаётся тестом.
     """
-    captured = {"confirms": [], "alerts": []}
+    captured = {"confirms": [], "alerts": [],
+                "choices": [], "choice": {"value": None}}
 
     def fake_confirm(*args, **kwargs):
         captured["confirms"].append(args)
         return True
 
+    def fake_choice(*args, **kwargs):
+        captured["choices"].append(args)
+        return captured["choice"]["value"]
+
     captured["confirm"] = fake_confirm
     monkeypatch.setattr(qt_dialogs, "confirm", fake_confirm)
+    monkeypatch.setattr(qt_dialogs, "choice", fake_choice)
     monkeypatch.setattr(
         qt_dialogs, "alert", lambda *a, **k: captured["alerts"].append(a)
     )
@@ -96,6 +108,10 @@ def controller(qapp, appdata, stub_dialogs):
     closeEvent с несохранёнными данными не блокирует прогон.
     """
     ctrl = main_qt.AppController(qapp)
+    # Редизайн UI: стартовый раздел — «Реестр»; эти тесты целенаправленно
+    # просят «Спецификацию» (предпросмотр рендерится только на видимой
+    # странице — P-07).
+    ctrl.select_page("spec")
     ctrl.window.show()
     qapp.processEvents()
     yield ctrl
@@ -351,9 +367,10 @@ def test_status_total_matches_preview_and_record(controller, seeded_party):
 # --------------------------------------------------------------------------- #
 #  Undo и подтверждения (критерий CP1 № 4)
 # --------------------------------------------------------------------------- #
-def test_undo_restores_deleted_row(controller, seeded_party):
+def test_undo_restores_deleted_row(controller, seeded_party, stub_dialogs):
     flow = controller.spec_flow
     fill_item(controller)
+    stub_dialogs["choice"]["value"] = "delete"
     flow.table.setCurrentCell(0, 1)
     flow.table._delete_row(0)
     assert flow.table._text(0, 1) == "", "строка удалена"
@@ -362,25 +379,69 @@ def test_undo_restores_deleted_row(controller, seeded_party):
     assert flow.totals_label.text() == ITEM_TOTAL_TEXT
 
 
-def test_destructive_declined_keeps_row(controller, seeded_party, monkeypatch):
-    """Отказ в подтверждении оставляет строку (U7-семантика каркаса)."""
-    monkeypatch.setattr(qt_dialogs, "confirm", lambda *a, **k: False)
+def test_destructive_declined_keeps_row(controller, seeded_party, stub_dialogs):
+    """«Оставить позицию»/Escape не удаляют строку (U7-семантика)."""
     flow = controller.spec_flow
     fill_item(controller)
+    stub_dialogs["choice"]["value"] = "keep"
     flow.table.setCurrentCell(0, 1)
     flow.table._delete_row(0)
     assert flow.table._text(0, 1) == ITEM_ROWS[0]
     assert flow.table.undo() is False, "undo не сработал — снапшот не пушнулся"
+    # Escape (None) — то же поведение: ничего не удалять.
+    stub_dialogs["choice"]["value"] = None
+    flow.table._delete_row(0)
+    assert flow.table._text(0, 1) == ITEM_ROWS[0]
 
 
 def test_filled_row_delete_requires_confirmation(controller, seeded_party,
                                                  stub_dialogs):
+    """Редизайн UI: выбор «Оставить позицию» / «Удалить позицию №N».
+
+    Диалог называет номер удаляемой позиции; «Оставить позицию» —
+    безопасный дефолт (Enter ничего не теряет).
+    """
     flow = controller.spec_flow
     fill_item(controller)
     flow.table.setCurrentCell(0, 1)
     flow.table._delete_row(0)
-    assert any("Удалить строку с данными?" in str(args)
-               for args in stub_dialogs["confirms"])
+    assert stub_dialogs["choices"], "диалог удаления позиции показан"
+    args = stub_dialogs["choices"][0]
+    assert "Удаление позиции" == str(args[1])
+    assert "Позиция №1" in str(args[2])
+    labels = [option[1] for option in args[3]]
+    assert labels == ["Оставить позицию", "Удалить позицию №1"]
+    assert args[3][0][2] is True, "Enter — безопасный дефолт (Оставить позицию)"
+
+
+def test_position_delete_renumbers_and_recalculates(controller, seeded_party,
+                                                    stub_dialogs):
+    """Удаление позиции №1: перенумерация, итог и предпросмотр пересчитаны.
+
+    Заполнены две позиции; после удаления первой оставшаяся становится
+    №1, итоговая строка и предпросмотр соответствуют одному товару.
+    """
+    flow = controller.spec_flow
+    fill_item(controller)
+    fill_item(controller, row=1, values=ITEM2_ROWS)
+    flow.update_spec_totals()
+    assert flow.totals_label.text() == ITEM_TOTAL_TEXT2
+    stub_dialogs["choice"]["value"] = "delete"
+    flow.table.setCurrentCell(0, 1)
+    flow.table._delete_row(0)
+    assert flow.table._text(0, 1) == ITEM2_ROWS[0], "вторая позиция поднялась"
+    assert flow.table._text(0, 0) == "1", "перенумерация — первая строка №1"
+    assert flow.table._text(1, 0) == "2"
+    # Итог пересчитан по оставшейся позиции; строк стало на одну меньше.
+    assert flow.totals_label.text() == ITEM2_TOTAL_AFTER_DELETE
+    # Предпросмотр тоже пересобран по сигналу changed (после flush).
+    flow.flush_spec_preview()
+    assert ITEM2_ROWS[0] in flow.preview_text.toPlainText()
+    assert ITEM_ROWS[0] not in flow.preview_text.toPlainText()
+    # Ctrl+Z возвращает удалённую позицию (снапшот запушен).
+    assert flow.table.undo() is True
+    assert flow.table._text(0, 1) == ITEM_ROWS[0]
+    assert flow.totals_label.text() == ITEM_TOTAL_TEXT2
 
 
 # --------------------------------------------------------------------------- #

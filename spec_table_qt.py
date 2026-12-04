@@ -196,12 +196,19 @@ class SpecTableQt(QTableWidget):
         self.changed.emit()
 
     def remove_last(self) -> None:
-        """«−»: удалить последнюю строку (с подтверждением, если заполнена)."""
+        """«−»: удалить последнюю строку (с подтверждением, если заполнена).
+
+        Редизайн UI: подтверждение одиночного удаления несёт номер
+        позиции — каркас показывает выбор «Оставить позицию» /
+        «Удалить позицию №N» (см. _confirm).
+        """
         if self.rowCount() <= 1:
             return
         last = self.rowCount() - 1
         if any(self._text(last, col).strip() for col in _DATA_COLUMNS):
-            if not self._confirm("Удалить последнюю строку с данными?"):
+            if not self._confirm(
+                "Удалить последнюю строку с данными?", position=last + 1,
+            ):
                 return
         self._push_undo()
         self._batch = True
@@ -248,11 +255,19 @@ class SpecTableQt(QTableWidget):
             self._batch = outer
 
     def _delete_row(self, row: int) -> None:
-        """Delete на ячейке: удалить строку (с подтверждением, если заполнена)."""
+        """Delete на ячейке: удалить строку (с подтверждением, если заполнена).
+
+        Редизайн UI: подтверждение одиночного удаления несёт номер
+        позиции — «Оставить позицию» / «Удалить позицию №N»; после
+        удаления строки перенумеровываются, итог и предпросмотр
+        пересчитываются по сигналу changed (как и прежде).
+        """
         if self.rowCount() <= 1:
             return
         if any(self._text(row, col).strip() for col in _DATA_COLUMNS):
-            if not self._confirm("Удалить строку с данными?"):
+            if not self._confirm(
+                "Удалить строку с данными?", position=row + 1,
+            ):
                 return
         self._push_undo()
         self._batch = True
@@ -272,10 +287,22 @@ class SpecTableQt(QTableWidget):
     # ------------------------------------------------------------------ #
     #  Отмена и подтверждения (п. 4.4)
     # ------------------------------------------------------------------ #
-    def _confirm(self, message: str) -> bool:
+    def _confirm(self, message: str, position: "int | None" = None) -> bool:
+        """Подтверждение деструктивного действия (п. 4.4, U7).
+
+        ``position`` — номер удаляемой одиночной позиции (1-based): каркас
+        показывает выбор из двух явных действий («Оставить позицию» —
+        безопасный Enter-дефолт / «Удалить позицию №N»). None — прежнее
+        подтверждение «Продолжить/Отмена» (очистка, уменьшение числа
+        строк). Колбэки старой сигнатуры (один аргумент) работают по
+        прежнему маршруту — позиция отбрасывается.
+        """
         if self._confirm_destructive is None:
             return True
         try:
+            return bool(self._confirm_destructive(message, position))
+        except TypeError:
+            # Колбэк старой сигнатуры (тесты, Tk-паритет): только текст.
             return bool(self._confirm_destructive(message))
         except Exception:
             return True  # фолбэк Tk-виджета: сбой диалога не блокирует

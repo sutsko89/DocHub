@@ -378,6 +378,33 @@ QFrame#navSeparator {{
     max-height: 1px;
     margin: 8px 14px;
 }}
+QTabWidget#formTabs {{
+    background: transparent;
+}}
+QTabWidget#formTabs::pane {{
+    background: {c["content"]};
+    border: 1px solid {c["card_border"]};
+    border-radius: 8px;
+    top: -1px;
+}}
+QTabWidget#formTabs > QTabBar::tab {{
+    background: {c["chrome"]};
+    color: {c["text_secondary"]};
+    border: 1px solid {c["card_border"]};
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 6px 16px;
+    margin-right: 2px;
+}}
+QTabWidget#formTabs > QTabBar::tab:selected {{
+    background: {c["card"]};
+    color: {c["text"]};
+    font-weight: bold;
+}}
+QTabWidget#formTabs > QTabBar::tab:hover {{
+    color: {c["text"]};
+}}
 QPushButton {{
     background: {c["card"]};
     color: {c["text"]};

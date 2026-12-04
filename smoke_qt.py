@@ -294,6 +294,36 @@ check(qt_theme.current_mode() == "dark", "тема: тёмная пережив�
 ctrl2.set_theme("light")
 check(app_common.load_settings().get("theme") == "light", "тема: возврат на светлую сохранён")
 
+# ---------- 7b. Компоновка форм: две панели ↔ вкладки (редизайн UI) ----------
+# Порог app_common.DUAL_PANE_MIN_WIDTH по рабочей ширине страницы
+# (окно − сайдбар 210 − отступы 48): 1280→1022 — панели, 1120→862 — вкладки.
+# После _spin_for (первый exec) offscreen-платформа сообщает окно скрытым —
+# перепоказ, чтобы Resize доставлялся страницам.
+ctrl.window.show()
+qt_app.processEvents()
+ctrl.select_page("contract")
+check(ctrl.contract_flow.form_body.mode == "panes",
+      "компоновка: базовое окно 1280 — две панели (рабочая 1022 ≥ 920)")
+ctrl.window.resize(mq.MIN_WINDOW_WIDTH, mq.MIN_WINDOW_HEIGHT)
+qt_app.processEvents()
+check(ctrl.contract_flow.form_body.mode == "tabs"
+      and [ctrl.contract_flow.form_body.tabs.tabText(i)
+           for i in range(ctrl.contract_flow.form_body.tabs.count())]
+      == ["Поля", "Предпросмотр"],
+      "компоновка: минимальное окно 1120 — вкладки «Поля»/«Предпросмотр»")
+ctrl.select_page("spec")
+check(ctrl.spec_flow.form_body.mode == "tabs"
+      and ctrl.spec_flow.form_body.tabs.tabText(1) == "Позиции и печатная форма",
+      "компоновка: спецификация — «Поля»/«Позиции и печатная форма»")
+ctrl.window.resize(mq.BASE_WIDTH, mq.BASE_HEIGHT)
+qt_app.processEvents()
+check(ctrl.spec_flow.form_body.mode == "panes",
+      "компоновка: возврат к базовому окну — панели")
+ctrl.select_page("contract")
+check(ctrl.contract_flow.form_body.mode == "panes",
+      "компоновка: договор после смены режимов — панели")
+ctrl.select_page("spec")
+
 # ---------- 8. Выход: закрытие окна завершает цикл событий ----------
 QTimer.singleShot(150, ctrl.window.close)
 _exit_code = ctrl.run()

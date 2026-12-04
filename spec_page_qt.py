@@ -48,7 +48,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-import app_common
+from form_layout_qt import FormBodyQt
 import lifecycle_qt
 import services
 import shell_open
@@ -149,26 +149,24 @@ class SpecPageController:
         body_stack = QStackedWidget(page)
         body_stack.setObjectName("docBodyStack")
 
-        # Контейнер формы: левая колонка + таблица/предпросмотр (виден, когда
-        # в реестре есть контрагенты).
-        body = QWidget(page)
-        body_layout = QHBoxLayout(body)
-        body_layout.setContentsMargins(0, 0, 0, 0)
-        body_layout.setSpacing(16)
+        # Редизайн UI (этап 6): переключение «две панели ↔ вкладки» —
+        # узкое окно показывает вкладки «Поля»/«Позиции и печатная форма»
+        # по порогу app_common.DUAL_PANE_MIN_WIDTH рабочей ширины страницы.
+        self.form_body = FormBodyQt("Поля", "Позиции и печатная форма")
+        body_layout = self.form_body.panes_layout
         outer.addWidget(body_stack, 1)
 
         # -- Левая колонка: карточки параметров -------------------------- #
-        left_scroll = QScrollArea(body)
+        left_scroll = QScrollArea(self.form_body.panes)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        left_scroll.setFixedWidth(app_common.LEFT_PANEL_WIDTH + 32)
         left_panel = QWidget(left_scroll)
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 8, 0)
         left_layout.setSpacing(12)
         self._left_layout = left_layout
         left_scroll.setWidget(left_panel)
-        body_layout.addWidget(left_scroll)
+        body_layout.addWidget(left_scroll, 4)
 
         # Карточка «Контрагент» (п. 4.2 + поиск по ИНН U3).
         card_party = self._card("Контрагент")
@@ -259,7 +257,7 @@ class SpecPageController:
         left_layout.addStretch(1)
 
         # -- Правая колонка: таблица позиций + предпросмотр ---------------- #
-        splitter = QSplitter(Qt.Orientation.Vertical, body)
+        splitter = QSplitter(Qt.Orientation.Vertical, self.form_body.panes)
         splitter.setChildrenCollapsible(False)
 
         table_holder = QWidget(splitter)
@@ -298,13 +296,16 @@ class SpecPageController:
         splitter.addWidget(preview_holder)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 4)
-        body_layout.addWidget(splitter, 1)
+        body_layout.addWidget(splitter, 6)
 
+        self.form_body.set_panels(left_scroll, splitter)
         # Редизайн UI: пустое состояние, пока в реестре нет контрагентов —
         # «Сначала добавьте контрагента» с переходом к карточке и возвратом.
         self.body_stack = body_stack
-        body_stack.addWidget(body)
+        body_stack.addWidget(self.form_body)
         body_stack.addWidget(self._build_empty_party_state())
+        # Режим «панели/вкладки» пересчитывается по ширине страницы.
+        self.form_body.watch_page(page)
 
         # Отложенный предпросмотр (п. 5.6): один QTimer, перезапуск заменой.
         self.preview_timer = QTimer(page)

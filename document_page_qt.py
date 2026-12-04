@@ -49,8 +49,8 @@ from PySide6.QtWidgets import (
 )
 
 import date_field_qt
-import app_common
 import counterparty_page_qt  # noqa: F401 — окно правки карточки (M4)
+from form_layout_qt import FormBodyQt
 import lifecycle_qt
 import services
 import storage
@@ -143,31 +143,30 @@ class _DocPageBaseQt:
         body_stack = QStackedWidget(page)
         body_stack.setObjectName("docBodyStack")
 
-        # Контейнер формы: левая колонка + предпросмотр (виден, когда в
-        # реестре есть контрагенты).
-        body = QWidget(page)
-        body_layout = QHBoxLayout(body)
-        body_layout.setContentsMargins(0, 0, 0, 0)
-        body_layout.setSpacing(16)
+        # Редизайн UI (этап 6): контейнер формы переключается между двумя
+        # панелями (растяжение ~40/60, минимумы 320/560) и вкладками
+        # «Поля»/«Предпросмотр» по порогу app_common.DUAL_PANE_MIN_WIDTH
+        # рабочей ширины страницы.
+        self.form_body = FormBodyQt("Поля", "Предпросмотр")
+        body_layout = self.form_body.panes_layout
         outer.addWidget(body_stack, 1)
 
         # Левая колонка: карточки параметров (прокручиваемая).
-        left_scroll = QScrollArea(body)
+        left_scroll = QScrollArea(self.form_body.panes)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        left_scroll.setFixedWidth(app_common.LEFT_PANEL_WIDTH + 32)
         left_panel = QWidget(left_scroll)
         self._left_layout = QVBoxLayout(left_panel)
         self._left_layout.setContentsMargins(0, 0, 8, 0)
         self._left_layout.setSpacing(12)
         left_scroll.setWidget(left_panel)
-        body_layout.addWidget(left_scroll)
+        body_layout.addWidget(left_scroll, 4)
 
         # Правая колонка: предпросмотр печатной формы (только чтение, 4.3).
         # QTextEdit (не QPlainTextEdit): предпросмотр показывает HTML-разметку
         # печатной формы — выравнивание абзацев и таблицы, как в шаблоне Word
         # (задача 4 п. 2.33, document_builder.docx_to_html).
-        preview_holder = QWidget(body)
+        preview_holder = QWidget(self.form_body.panes)
         preview_layout = QVBoxLayout(preview_holder)
         preview_layout.setContentsMargins(0, 0, 0, 0)
         preview_layout.setSpacing(4)
@@ -178,13 +177,16 @@ class _DocPageBaseQt:
         self.preview_text.setReadOnly(True)
         self.preview_text.setObjectName("previewText")
         preview_layout.addWidget(self.preview_text, 1)
-        body_layout.addWidget(preview_holder, 1)
+        body_layout.addWidget(preview_holder, 6)
 
+        self.form_body.set_panels(left_scroll, preview_holder)
         # Редизайн UI: пустое состояние, пока в реестре нет контрагентов —
         # «Сначала добавьте контрагента» с переходом к карточке и возвратом.
         self.body_stack = body_stack
-        body_stack.addWidget(body)
+        body_stack.addWidget(self.form_body)
         body_stack.addWidget(self._build_empty_party_state())
+        # Режим «панели/вкладки» пересчитывается по ширине страницы.
+        self.form_body.watch_page(page)
 
         # Отложенный предпросмотр (п. 5.6): один QTimer, перезапуск заменой.
         self.preview_timer = QTimer(page)

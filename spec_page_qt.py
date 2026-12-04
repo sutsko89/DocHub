@@ -44,7 +44,8 @@ from PySide6.QtCore import Qt, QRegularExpression, QTimer
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QSplitter, QTextEdit, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSplitter, QStackedWidget, QTextEdit,
+    QVBoxLayout, QWidget,
 )
 
 import app_common
@@ -143,12 +144,19 @@ class SpecPageController:
         party_layout.addWidget(self.current_party_label, 1)
         outer.addWidget(party_bar)
 
-        body = QHBoxLayout()
-        body.setSpacing(12)
-        outer.addLayout(body, 1)
+        body_stack = QStackedWidget(page)
+        body_stack.setObjectName("docBodyStack")
+
+        # Контейнер формы: левая колонка + таблица/предпросмотр (виден, когда
+        # в реестре есть контрагенты).
+        body = QWidget(page)
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(16)
+        outer.addWidget(body_stack, 1)
 
         # -- Левая колонка: карточки параметров -------------------------- #
-        left_scroll = QScrollArea(page)
+        left_scroll = QScrollArea(body)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
         left_scroll.setFixedWidth(app_common.LEFT_PANEL_WIDTH + 32)
@@ -158,7 +166,7 @@ class SpecPageController:
         left_layout.setSpacing(12)
         self._left_layout = left_layout
         left_scroll.setWidget(left_panel)
-        body.addWidget(left_scroll)
+        body_layout.addWidget(left_scroll)
 
         # Карточка «Контрагент» (п. 4.2 + поиск по ИНН U3).
         card_party = self._card("Контрагент")
@@ -263,9 +271,8 @@ class SpecPageController:
         left_layout.addStretch(1)
 
         # -- Правая колонка: таблица позиций + предпросмотр ---------------- #
-        splitter = QSplitter(Qt.Orientation.Vertical, page)
+        splitter = QSplitter(Qt.Orientation.Vertical, body)
         splitter.setChildrenCollapsible(False)
-        body.addWidget(splitter, 1)
 
         table_holder = QWidget(splitter)
         table_layout = QVBoxLayout(table_holder)
@@ -303,6 +310,13 @@ class SpecPageController:
         splitter.addWidget(preview_holder)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 4)
+        body_layout.addWidget(splitter, 1)
+
+        # Редизайн UI: пустое состояние, пока в реестре нет контрагентов —
+        # «Сначала добавьте контрагента» с переходом к карточке и возвратом.
+        self.body_stack = body_stack
+        body_stack.addWidget(body)
+        body_stack.addWidget(self._build_empty_party_state())
 
         # Отложенный предпросмотр (п. 5.6): один QTimer, перезапуск заменой.
         self.preview_timer = QTimer(page)
@@ -314,6 +328,47 @@ class SpecPageController:
         self.refresh_parties(keep_selection=False)
         self.update_spec_totals()
         self.render_spec_preview()
+
+    def _build_empty_party_state(self) -> QWidget:
+        """Пустое состояние «Сначала добавьте контрагента» (редизайн UI)."""
+        holder = QWidget()
+        layout = QVBoxLayout(holder)
+        layout.addStretch(1)
+        card = QFrame(holder)
+        card.setObjectName("card")
+        card.setFixedWidth(420)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(20, 16, 20, 18)
+        card_layout.setSpacing(8)
+        title = QLabel("Сначала добавьте контрагента", card)
+        title.setObjectName("pageTitle")
+        title.setWordWrap(True)
+        card_layout.addWidget(title)
+        hint = QLabel(
+            "В реестре пока нет контрагентов. Документы создаются на "
+            "контрагента: добавьте карточку — она сразу станет доступна "
+            "во всех разделах создания документов.",
+            card,
+        )
+        hint.setObjectName("pageSubtitle")
+        hint.setWordWrap(True)
+        card_layout.addWidget(hint)
+        add_button = QPushButton("Добавить контрагента", card)
+        add_button.setProperty("variant", "primary")
+        add_button.clicked.connect(
+            lambda _checked=False: self.app.begin_party_add(self.page_key)
+        )
+        card_layout.addWidget(add_button)
+        layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(2)
+        return holder
+
+    def _update_empty_state(self) -> None:
+        """Показ пустого состояния, пока в реестре нет контрагентов."""
+        if getattr(self, "body_stack", None) is None:
+            return
+        empty = not self.app.store.active_counterparties()
+        self.body_stack.setCurrentIndex(1 if empty else 0)
 
     def _card(self, caption: str) -> QFrame:
         """Карточка левой колонки: рамка + заголовок + сетка полей.
@@ -387,6 +442,8 @@ class SpecPageController:
         finally:
             self.party_combo.blockSignals(False)
         self.on_party_changed()
+        # Редизайн UI: пустое состояние переключается по составу реестра.
+        self._update_empty_state()
 
     def selected_party(self) -> dict | None:
         """Запись контрагента по выбранному значению списка (п. 4.2)."""

@@ -307,6 +307,13 @@ class AppController:
         # (п. 4.2; Tk: _syncing_party): fan-out не вызывает обратный
         # перенос из страниц — рекурсия исключена по построению.
         self._syncing_party = False
+        # Переход пустого состояния (редизайн UI): страница документов,
+        # на которой пользователь нажал «Добавить контрагента» при пустом
+        # реестре. После успешного сохранения карточки приложение вернётся
+        # на этот раздел и передаст выбор через set_current_party; при
+        # отмене — вернётся без изменений. Обычная навигация со страницы
+        # карточки сбрасывает автопоток (см. _activate_page).
+        self._party_add_return_page: str | None = None
 
         qt_theme.apply_theme(app, self._settings.get("theme", qt_theme.DEFAULT_THEME))
 
@@ -520,6 +527,13 @@ class AppController:
         self.current_page = key
         self.stack.setCurrentWidget(self.pages[key])
         self._update_footer()
+        # Автопоток пустого состояния отменяется обычной навигацией: ушли со
+        # страницы карточки сами — принудительных переходов поверх навигации
+        # не делаем (кнопка «← Назад» прячется). Возврат из finish/cancel
+        # идёт уже без pending (очищен до select_page).
+        if key != "counterparty" and self._party_add_return_page is not None:
+            self._party_add_return_page = None
+            self.counterparty_flow.set_return_hint(False)
         if key == "spec" and getattr(self, "spec_flow", None):
             # UPD-UI (P-07): предпросмотр и итоги пересобираются при
             # переключении на видимую страницу.
@@ -664,6 +678,55 @@ class AppController:
         if getattr(self, "registry_flow", None):
             self.registry_flow.refresh()
         self.refresh_status()
+
+    # ------------------------------------------------------------------ #
+    #  Пустое состояние «Сначала добавьте контрагента» (редизайн UI)
+    # ------------------------------------------------------------------ #
+    def begin_party_add(self, return_page_key: str) -> None:
+        """Переход к карточке контрагента из пустого состояния страницы.
+
+        Запоминает исходный раздел документов: после успешного сохранения
+        карточки приложение вернётся на него и передаст выбор через
+        set_current_party (fan-out, не обходя синхронизацию — п. 4.2); при
+        отмене пользователь возвращается кнопкой «← Назад» без изменений.
+        Уход со страницы карточки проходит обычный guard несохранённых
+        (п. 4.4) — select_page.
+        """
+        if return_page_key not in self.pages:
+            return
+        self._party_add_return_page = return_page_key
+        self.counterparty_flow.set_return_hint(True)
+        self.select_page("counterparty")
+
+    def cancel_party_add(self) -> None:
+        """«← Назад» со страницы карточки: возврат без изменений.
+
+        Guard несохранённых работает внутри select_page: при отказе
+        остаёмся на карточке — pending и кнопка «← Назад» сохраняются
+        (путь назад не теряется); при успешном переходе pending снимает
+        _activate_page.
+        """
+        page = self._party_add_return_page
+        if page is not None and page in self.pages:
+            self.select_page(page)
+
+    def finish_party_add(self, rec: dict) -> None:
+        """Успешное сохранение карточки: возврат в исходный раздел.
+
+        Контекстный выбор делается set_current_party (fan-out п. 4.2) —
+        здесь только навигация: с pending — на исходную страницу пустого
+        состояния (pending снимает _activate_page) и повторный перенос
+        выбора; без pending (сохранение с самой карточки) — прежний
+        Tk-паритет «Спецификации».
+        """
+        page = self._party_add_return_page
+        if page is not None and page in self.pages:
+            self.select_page(page)
+            self.set_current_party(rec)
+            return
+        self._party_add_return_page = None
+        self.counterparty_flow.set_return_hint(False)
+        self.select_page("spec")
 
     def import_documents_dialog(self) -> None:
         """Выбор файлов для загрузки в реестр (Tk _import_documents_dialog)."""

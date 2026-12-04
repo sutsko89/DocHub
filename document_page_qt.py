@@ -41,11 +41,11 @@ from __future__ import annotations
 import os
 from datetime import datetime
 
-from PySide6.QtCore import QRegularExpression, QTimer
+from PySide6.QtCore import QRegularExpression, Qt, QTimer
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QStackedWidget, QTextEdit, QVBoxLayout, QWidget,
 )
 
 import app_common
@@ -141,12 +141,19 @@ class _DocPageBaseQt:
         party_layout.addWidget(self.current_party_label, 1)
         outer.addWidget(party_bar)
 
-        body = QHBoxLayout()
-        body.setSpacing(12)
-        outer.addLayout(body, 1)
+        body_stack = QStackedWidget(page)
+        body_stack.setObjectName("docBodyStack")
+
+        # Контейнер формы: левая колонка + предпросмотр (виден, когда в
+        # реестре есть контрагенты).
+        body = QWidget(page)
+        body_layout = QHBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(16)
+        outer.addWidget(body_stack, 1)
 
         # Левая колонка: карточки параметров (прокручиваемая).
-        left_scroll = QScrollArea(page)
+        left_scroll = QScrollArea(body)
         left_scroll.setWidgetResizable(True)
         left_scroll.setFrameShape(QFrame.Shape.NoFrame)
         left_scroll.setFixedWidth(app_common.LEFT_PANEL_WIDTH + 32)
@@ -155,13 +162,13 @@ class _DocPageBaseQt:
         self._left_layout.setContentsMargins(0, 0, 8, 0)
         self._left_layout.setSpacing(12)
         left_scroll.setWidget(left_panel)
-        body.addWidget(left_scroll)
+        body_layout.addWidget(left_scroll)
 
         # Правая колонка: предпросмотр печатной формы (только чтение, 4.3).
         # QTextEdit (не QPlainTextEdit): предпросмотр показывает HTML-разметку
         # печатной формы — выравнивание абзацев и таблицы, как в шаблоне Word
         # (задача 4 п. 2.33, document_builder.docx_to_html).
-        preview_holder = QWidget(page)
+        preview_holder = QWidget(body)
         preview_layout = QVBoxLayout(preview_holder)
         preview_layout.setContentsMargins(0, 0, 0, 0)
         preview_layout.setSpacing(4)
@@ -172,7 +179,13 @@ class _DocPageBaseQt:
         self.preview_text.setReadOnly(True)
         self.preview_text.setObjectName("previewText")
         preview_layout.addWidget(self.preview_text, 1)
-        body.addWidget(preview_holder, 1)
+        body_layout.addWidget(preview_holder, 1)
+
+        # Редизайн UI: пустое состояние, пока в реестре нет контрагентов —
+        # «Сначала добавьте контрагента» с переходом к карточке и возвратом.
+        self.body_stack = body_stack
+        body_stack.addWidget(body)
+        body_stack.addWidget(self._build_empty_party_state())
 
         # Отложенный предпросмотр (п. 5.6): один QTimer, перезапуск заменой.
         self.preview_timer = QTimer(page)
@@ -194,6 +207,53 @@ class _DocPageBaseQt:
         app.pages[self.page_key] = self.page
         if app.current_page == self.page_key:
             app.stack.setCurrentWidget(self.page)
+
+    def _build_empty_party_state(self) -> QWidget:
+        """Пустое состояние «Сначала добавьте контрагента» (редизайн UI).
+
+        Кнопка ведёт на карточку контрагента через begin_party_add:
+        после успешного сохранения приложение вернётся на эту страницу и
+        передаст выбор через set_current_party (п. 4.2); при отмене
+        вернётся без изменений.
+        """
+        holder = QWidget()
+        layout = QVBoxLayout(holder)
+        layout.addStretch(1)
+        card = QFrame(holder)
+        card.setObjectName("card")
+        card.setFixedWidth(420)
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(20, 16, 20, 18)
+        card_layout.setSpacing(8)
+        title = QLabel("Сначала добавьте контрагента", card)
+        title.setObjectName("pageTitle")
+        title.setWordWrap(True)
+        card_layout.addWidget(title)
+        hint = QLabel(
+            "В реестре пока нет контрагентов. Документы создаются на "
+            "контрагента: добавьте карточку — она сразу станет доступна "
+            "во всех разделах создания документов.",
+            card,
+        )
+        hint.setObjectName("pageSubtitle")
+        hint.setWordWrap(True)
+        card_layout.addWidget(hint)
+        add_button = QPushButton("Добавить контрагента", card)
+        add_button.setProperty("variant", "primary")
+        add_button.clicked.connect(
+            lambda _checked=False: self.app.begin_party_add(self.page_key)
+        )
+        card_layout.addWidget(add_button)
+        layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
+        layout.addStretch(2)
+        return holder
+
+    def _update_empty_state(self) -> None:
+        """Показ пустого состояния, пока в реестре нет контрагентов."""
+        if getattr(self, "body_stack", None) is None:
+            return
+        empty = not self.app.store.active_counterparties()
+        self.body_stack.setCurrentIndex(1 if empty else 0)
 
     def _card(self, caption: str) -> QFrame:
         """Карточка левой колонки: рамка + заголовок + сетка полей."""
@@ -300,6 +360,9 @@ class _DocPageBaseQt:
         finally:
             self.party_combo.blockSignals(False)
         self._sync_current_party()
+        # Редизайн UI: пустое состояние переключается по составу реестра
+        # (refresh_parties вызывается каркасом после каждой правки карточек).
+        self._update_empty_state()
 
     def selected_party(self) -> dict | None:
         """Запись контрагента по выбранному значению списка (п. 4.2)."""

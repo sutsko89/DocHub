@@ -401,6 +401,23 @@ class CounterpartyPageController:
         outer.addWidget(title)
         outer.addWidget(subtitle)
 
+        # Редизайн UI: «← Назад» показывается только когда страница открыта
+        # из пустого состояния страницы документов (begin_party_add) — возврат
+        # без изменений. Обычная навигация со страницы карточки скрывает её
+        # (AppController._activate_page → set_return_hint(False)). Guard
+        # несохранённых работает на обоих маршрутах (select_page, п. 4.4).
+        self.back_button = QPushButton("← Назад", page)
+        self.back_button.setObjectName("pageBackButton")
+        self.back_button.setToolTip(
+            "Вернуться на страницу, с которой началось добавление "
+            "(несохранённые данные будут потеряны — с подтверждением)"
+        )
+        self.back_button.clicked.connect(
+            lambda _checked=False: self.app.cancel_party_add()
+        )
+        self.back_button.setVisible(False)
+        outer.addWidget(self.back_button)
+
         # Переключатель типа карточки (Tk ui.segmented: «Юр. лицо»/«ИП»).
         type_row = QHBoxLayout()
         self.type_buttons: dict[str, QAbstractButton] = {}
@@ -482,6 +499,11 @@ class CounterpartyPageController:
     # ------------------------------------------------------------------ #
     #  Тип карточки и цель DaData
     # ------------------------------------------------------------------ #
+    def set_return_hint(self, on: bool) -> None:
+        """Кнопка «← Назад»: переход из пустого состояния страницы документов."""
+        if getattr(self, "back_button", None) is not None:
+            self.back_button.setVisible(bool(on))
+
     def current_mode(self) -> str:
         """Активный режим карточки по кнопке-переключателю (Tk _cp_type_var)."""
         for label, button in self.type_buttons.items():
@@ -624,7 +646,7 @@ class CounterpartyPageController:
                     # значения карточки больше не нужны.
                     self.reset_form_baseline()
                     app.set_current_party(duplicate)
-                    app.select_page("spec")
+                    app.finish_party_add(duplicate)
                 return
 
         rec = app.store.add_counterparty(mode, data)
@@ -643,11 +665,11 @@ class CounterpartyPageController:
         app.refresh_after_party_change()
         app.set_current_party(rec)
         app.notify(f"{storage.display_name(rec)} добавлен в реестр программы.")
-        # Tk уходит на «Договор» с выбранным контрагентом; в Qt-сборке
-        # «Договор» — плейсхолдер до M6, ближайшая живая страница —
-        # «Спецификация» (решение зафиксировано в заметках этапа, M6
-        # вернёт уход на договор).
-        app.select_page("spec")
+        # Редизайн UI: если страница открыта из пустого состояния документов,
+        # возврат на исходную страницу с переносом выбора (set_current_party);
+        # иначе прежний Tk-паритет — «Спецификация» (M6 вернёт уход на договор;
+        # отклонение зафиксировано в заметках этапа).
+        app.finish_party_add(rec)
 
     # ------------------------------------------------------------------ #
     #  Защита несохранённых данных (п. 4.4; Tk document_context_controller)

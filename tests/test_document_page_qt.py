@@ -698,3 +698,114 @@ def test_contract_preview_is_html_layout(controller, seeded_party, qapp):
     assert "align=\"center\"" in html
     text = flow.preview_text.toPlainText()
     assert "516" in text and "ДОГОВОР ПОСТАВКИ" in text
+
+
+# --------------------------------------------------------------------------- #
+#  Пустое состояние «Сначала добавьте контрагента» (редизайн UI)
+# --------------------------------------------------------------------------- #
+def _empty_state_flow(flow):
+    """Виджет пустого состояния страницы документов (вторая страница стека)."""
+    return flow.body_stack.widget(1)
+
+
+def test_empty_state_shown_without_parties(controller):
+    """Без контрагентов страницы документов показывают пустое состояние."""
+    for flow in (controller.contract_flow, controller.additional_flow,
+                 controller.spec_flow):
+        controller.select_page(flow.page_key)
+        assert flow.body_stack.currentIndex() == 1, flow.page_key
+        title = _empty_state_flow(flow).findChild(QLabel)
+        assert "Сначала добавьте контрагента" in title.text(), flow.page_key
+
+
+def test_empty_state_hides_when_party_exists(controller, seeded_party):
+    """С контрагентом в реестре страницы показывают форму, не пустое состояние."""
+    for flow in (controller.contract_flow, controller.additional_flow,
+                 controller.spec_flow):
+        assert flow.body_stack.currentIndex() == 0, flow.page_key
+
+
+def test_empty_state_add_returns_after_save(controller):
+    """Кнопка «Добавить контрагента»: возврат на исходную страницу с выбором.
+
+    Успешное сохранение карточки возвращает пользователя на страницу,
+    с которой началось добавление, и делает контрагента текущим через
+    set_current_party (fan-out п. 4.2 — комбодокументов обновлены).
+    """
+    from counterparty_page_qt import PAGE_TITLE
+    from document_builder import F
+
+    flow = controller.contract_flow
+    controller.select_page("contract")
+    assert flow.body_stack.currentIndex() == 1
+    button = next(
+        b for b in _empty_state_flow(flow).findChildren(QPushButton)
+        if b.text() == "Добавить контрагента"
+    )
+    button.click()
+    assert controller.current_page == "counterparty"
+    assert controller.counterparty_flow.back_button.isVisible()
+
+    card = {
+        F.INN: "2540123459", F.KPP: "254001001", F.OGRN: "1035001234564",
+        F.FULL_NAME: "Общество с ограниченной ответственностью «Ромашка»",
+        F.SHORT_NAME: "ООО «Ромашка»", F.DIRECTOR: "Петров Пётр Петрович",
+        F.BASIS: "Устав",
+        F.LEGAL_ADDRESS: "690000, г. Владивосток, ул. Светланская, д. 1",
+        F.FACT_ADDRESS: "690000, г. Владивосток, ул. Светланская, д. 1",
+    }
+    for key, value in card.items():
+        controller.counterparty_flow.entries["ooo"].get(key).set_text(value)
+    controller.counterparty_flow.save_card()
+
+    parties = controller.store.active_counterparties()
+    assert len(parties) == 1, "карточка сохранена"
+    # Возврат на исходную страницу договора, выбор перенесён fan-out'ом.
+    assert controller.current_page == "contract"
+    assert controller.current_party_id == parties[0]["id"]
+    assert controller.contract_flow.party_combo.currentText().startswith(
+        "ООО «Ромашка»")
+    # Пустое состояние больше не показывается, «← Назад» спрятана.
+    assert flow.body_stack.currentIndex() == 0
+    assert not controller.counterparty_flow.back_button.isVisible()
+
+
+def test_empty_state_cancel_returns_without_changes(controller, monkeypatch):
+    """«← Назад»: возврат без изменений; guard несохранённых работает (п. 4.4)."""
+    flow = controller.spec_flow
+    controller.select_page("spec")
+    assert flow.body_stack.currentIndex() == 1
+    controller.begin_party_add("spec")
+    assert controller.current_page == "counterparty"
+
+    conf_title: list[str] = []
+
+    def scripted_confirm(*args, **kwargs):
+        conf_title.append(str(args[1]))
+        return False
+
+    monkeypatch.setattr(qt_dialogs, "confirm", scripted_confirm)
+    # Грязная карточка: отказ в подтверждении — остаёмся на карточке.
+    controller.counterparty_flow.entries["ooo"][F.SHORT_NAME].set_text("ООО Отказ")
+    controller.counterparty_flow.back_button.click()
+    assert controller.current_page == "counterparty", "отказ — остались"
+    assert "Несохранённые изменения" in conf_title, "guard подтверждения сработал"
+
+    # Подтверждение («Перейти») — возврат без изменений: запись не создана.
+    monkeypatch.setattr(qt_dialogs, "confirm", lambda *a, **k: True)
+    controller.counterparty_flow.back_button.click()
+    assert controller.current_page == "spec"
+    assert controller.store.active_counterparties() == []
+    assert flow.body_stack.currentIndex() == 1, "пустое состояние сохранено"
+    assert controller.current_party_id is None
+    assert not controller.counterparty_flow.back_button.isVisible()
+
+
+def test_manual_navigation_clears_return_hint(controller):
+    """Обычная навигация со страницы карточки отменяет автопоток возврата."""
+    controller.begin_party_add("contract")
+    assert controller.current_page == "counterparty"
+    controller.select_page("settings")
+    assert not controller.counterparty_flow.back_button.isVisible()
+    # Сохранение после ручной навигации — прежний маршрут (без возврата).
+    assert controller._party_add_return_page is None

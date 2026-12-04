@@ -52,7 +52,8 @@ import single_instance
 import storage
 from document_builder import F
 from PySide6.QtCore import QCoreApplication, QEvent, QTimer
-from PySide6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QLineEdit
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QLabel,
+                               QLineEdit, QPushButton)
 
 FAILURES: list[str] = []
 _TOTAL_CHECKS = 0
@@ -166,9 +167,41 @@ qt_app.processEvents()
 
 # ---------- 2. Статус и хранилище ----------
 check("Контрагентов: 0" in ctrl.status_label.text(), "статус: пустой реестр в футере")
-_party = ctrl.store.add_counterparty("ooo", {
-    "ИНН": "7701234567", "КПП": "770101001", "ОГРН": "1037739010221",
-    "Полное название компании (Покупь)": "ООО Ромашка (smoke_qt)",
+
+# ---------- 2a. Пустое состояние «Сначала добавьте контрагента» ----------
+# Редизайн UI: без контрагентов страницы документов показывают пустое
+# состояние; кнопка ведёт на карточку с «← Назад», guard несохранённых
+# работает на обоих маршрутах (отмена/успех). Успешное сохранение из
+# пустого состояния создаёт первого smoke-контрагента и возвращает на
+# исходную страницу с переносом выбора.
+check(ctrl.contract_flow.body_stack.currentIndex() == 1
+      and ctrl.spec_flow.body_stack.currentIndex() == 1,
+      "пустое состояние: страницы документов показывают «Сначала добавьте контрагента»")
+_es_button = next(
+    b for b in ctrl.contract_flow.body_stack.widget(1).findChildren(QPushButton)
+    if b.text() == "Добавить контрагента"
+)
+_es_button.click()
+check(ctrl.current_page == "counterparty"
+      and ctrl.counterparty_flow.back_button.isVisible(),
+      "пустое состояние: переход к карточке, кнопка «← Назад» видна")
+_prev_confirm_es = mq.qt_dialogs.confirm
+mq.qt_dialogs.confirm = lambda *a, **k: False  # guard-отказ: остаёмся
+ctrl.counterparty_flow.entries["ooo"]["Сокращенное название компании"].set_text(
+    "ООО Черновик")
+ctrl.counterparty_flow.back_button.click()
+check(ctrl.current_page == "counterparty",
+      "пустое состояние: guard-отказ — остались на карточке (данные не потеряны)")
+mq.qt_dialogs.confirm = _prev_confirm_es
+ctrl.counterparty_flow.back_button.click()
+check(ctrl.current_page == "contract"
+      and ctrl.store.active_counterparties() == []
+      and ctrl.contract_flow.body_stack.currentIndex() == 1,
+      "пустое состояние: отмена — возврат без изменений")
+_es_button.click()
+_m4_card = {
+    "ИНН": "2540166702", "КПП": "254001001", "ОГРН": "1035001234564",
+    "Полное название компании (Покупатель)": "ООО Ромашка (smoke_qt)",
     "Сокращенное название компании": "ООО Ромашка",
     "ФИО директора": "Иванов Иван Иванович", "Основание действий": "Устав",
     "Юридический адрес": "г. Москва, ул. Ленина, д. 1",
@@ -177,9 +210,31 @@ _party = ctrl.store.add_counterparty("ooo", {
     "Расчётный счёт": "40702810123456789012",
     "Корреспондентский счёт": "30101810100000000225",
     "Название банка": "ПАО Сбербанк", "БИК": "044525225",
-})
+}
+for _key, _value in _m4_card.items():
+    _adapter = ctrl.counterparty_flow.entries["ooo"].get(_key)
+    if _adapter is not None:
+        _adapter.set_text(_value)
+ctrl.counterparty_flow.save_card()
+check(ctrl.current_page == "contract"
+      and ctrl.contract_flow.body_stack.currentIndex() == 0
+      and not ctrl.counterparty_flow.back_button.isVisible(),
+      "пустое состояние: успех — возврат на «Договор», пустое состояние снято")
+check(ctrl.current_party_id is not None
+      and "добавлен в реестр" in ctrl.toast_label.text(),
+      "пустое состояние: контрагент текущий (set_current_party), честный тост")
+# Форма после сохранения остаётся заполненной (baseline сброшен — «чистая»);
+# секция M4 ниже тестирует валидацию ПУСТОЙ карточки — поля очищаются.
+for _es_key, _es_value in _m4_card.items():
+    _adapter = ctrl.counterparty_flow.entries["ooo"].get(_es_key)
+    if _adapter is not None:
+        _adapter.set_text("")
+
+# Первый контрагент реестра — из потока пустого состояния.
+_party = ctrl.store.active_counterparties()[0]
 ctrl.refresh_status()
-check("Контрагентов: 1" in ctrl.status_label.text(), "статус: счётчик контрагентов из store")
+check("Контрагентов: 1" in ctrl.status_label.text(),
+      "статус: счётчик контрагентов из store")
 check(ctrl.select_page("registry") is None and ctrl.current_page == "registry",
       "навигация: переключение раздела")
 ctrl.select_page("spec")
@@ -592,7 +647,7 @@ check(int(_meta5.get("schema_version", "0")) == storage.SQLITE_SCHEMA_VERSION,
 ctrl.select_page("contract")
 check(ctrl.pages["contract"] is ctrl.contract_flow.page,
       "M6/Г#4: страница «Договор поставки» живая (плейсхолдер заменён)")
-ctrl.contract_flow.search_entry.setText("7701234567")
+ctrl.contract_flow.search_entry.setText("2540166702")
 ctrl.contract_flow.find_party_by_inn(ctrl.contract_flow.search_entry)
 check(ctrl.contract_flow.selected_party() is not None
       and ctrl.contract_flow.selected_party()["id"] == _m5_ids[0],

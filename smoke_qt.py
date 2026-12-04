@@ -569,7 +569,8 @@ check(_model.order() == tuple(f"p:{i}" for i in _m5_ids),
 ctrl.registry_flow.on_tree_activate(f"p:{_m5_ids[0]}")
 check(ctrl.registry_flow._registry_title_label.text() == "Документы — ООО Ромашка",
       "M5/2.19.0: drill — заголовок «Документы — <имя>»")
-check([col[1] for col in _model.columns] == ["Документ", "Дата", "Срок"],
+check([col[1] for col in _model.columns] == [
+    "Документ", "Дата документа", "Срок действия"],
       "M5/2.19.0: drill меняет набор колонок")
 ctrl.registry_flow._registry_back_btn.click()
 check(ctrl.registry_flow._registry_title_label.text() == "Реестр",

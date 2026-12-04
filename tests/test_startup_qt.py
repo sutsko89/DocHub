@@ -11,7 +11,7 @@ test_registry_controller (Tk-контракты сохраняются досл�
   итог — в статусе и немодальном уведомлении; пустой план — тишина
   (критерий: корзина не удаляет записи молча);
 * сверка (DEF-3): список сирот попадает в баннер реестра с кнопкой
-  «Разобрать»; диалог «Восстановить в реестр» создаёт записи (тип и
+  «Проверить файлы»; диалог «Восстановить в реестр» создаёт записи (тип и
   контрагент — по имени файла/папки, D1 — честные счётчики при сбое);
   «В корзину» переносит файлы в служебную _trash;
 * сроки доп. соглашений (2.18.0): диалог раз в сутки, отметка пишется
@@ -258,7 +258,7 @@ def _make_orphan(controller, tmp_path, name="Договор №777 от мая.d
 
 def test_scan_consistency_from_worker_shows_banner(controller, tmp_path,
                                                    stub_dialogs):
-    """Результат сверки из воркера: баннер реестра с кнопкой «Разобрать»."""
+    """Результат сверки из воркера: баннер реестра с кнопкой «Проверить файлы»."""
     _party, path = _make_orphan(controller, tmp_path)
     controller.registry_flow.scan_consistency(orphans=[path])
     texts = [
@@ -269,7 +269,7 @@ def test_scan_consistency_from_worker_shows_banner(controller, tmp_path,
     buttons = [
         b.text() for b in controller.pages["registry"].findChildren(QPushButton)
     ]
-    assert "Разобрать" in buttons
+    assert "Проверить файлы" in buttons
 
 
 def test_reconcile_restore_creates_records(controller, qapp, tmp_path,

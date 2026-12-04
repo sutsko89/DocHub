@@ -569,7 +569,7 @@ class RegistryPageController:
         if self._registry_sort not in SORT_LABEL_BY_VALUE:
             self._registry_sort = "added"
         # Файлы вне реестра (DEF-3): заполняется сверкой START-1 (M6) —
-        # баннер с кнопкой «Разобрать» показывается при непустом списке.
+        # баннер с кнопкой «Проверить файлы» показывается при непустом списке.
         self._orphans: list = []
 
         self._build_page()
@@ -1367,7 +1367,13 @@ class RegistryPageController:
         self._render_orphans_banner()
 
     def _render_orphans_banner(self) -> None:
-        """Баннер файлов вне реестра с кнопкой «Разобрать» (п. 2.4, DEF-3)."""
+        """Баннер файлов вне реестра с кнопкой «Проверить файлы» (DEF-3).
+
+        Редизайн UI: «Проверить файлы» вместо «Разобрать» — подпись
+        называет действие с точки зрения пользователя (что произойдёт:
+        откроется сверка файлов с реестром); метод и маршрут прежние
+        (open_reconcile_dialog).
+        """
         if not self._orphans:
             return
         holder = QWidget(self._registry_banners)
@@ -1381,7 +1387,7 @@ class RegistryPageController:
         text.setObjectName("cardCaption")
         text.setWordWrap(True)
         holder_layout.addWidget(text, 1)
-        parse_btn = QPushButton("Разобрать", holder)
+        parse_btn = QPushButton("Проверить файлы", holder)
         parse_btn.clicked.connect(self.open_reconcile_dialog)
         holder_layout.addWidget(parse_btn)
         self._banners_layout.addWidget(holder)

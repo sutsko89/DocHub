@@ -173,7 +173,8 @@ def test_columns_constants_tk_parity():
         ["name", "kind", "inn", "id", "address"]
     assert [col[1] for col in rcore.PARTY_COLUMNS] == \
         ["Контрагент", "Тип", "ИНН", "ID", "Адрес"]
-    assert [col[1] for col in rcore.DOC_COLUMNS] == ["Документ", "Дата", "Срок"]
+    assert [col[1] for col in rcore.DOC_COLUMNS] == [
+        "Документ", "Дата документа", "Срок действия"]
 
 
 def test_party_row_values_columns():
@@ -550,7 +551,8 @@ def test_drill_opens_and_back(controller):
 
     assert flow.is_drill_mode
     assert flow._registry_title_label.text() == "Документы — ООО Провал"
-    assert [col[1] for col in flow.table.model.columns] == ["Документ", "Дата", "Срок"]
+    assert [col[1] for col in flow.table.model.columns] == [
+        "Документ", "Дата документа", "Срок действия"]
     assert "Документы — ООО Провал (1)" in flow._registry_caption.text()
     assert flow._registry_back_btn.isVisibleTo(flow.page)
     assert flow._registry_search_bar.isVisibleTo(flow.page) is False

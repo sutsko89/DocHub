@@ -304,6 +304,10 @@ qt_app.processEvents()
 ctrl.select_page("contract")
 check(ctrl.contract_flow.form_body.mode == "panes",
       "компоновка: базовое окно 1280 — две панели (рабочая 1022 ≥ 920)")
+check(ctrl.contract_flow.form_body._fields.isVisible()
+      and ctrl.contract_flow.form_body._preview.isVisible(),
+      "компоновка: обе панели договора видимы после возврата из вкладок "
+      "(регрессия «пустой страницы» 04.12.2026)")
 ctrl.window.resize(mq.MIN_WINDOW_WIDTH, mq.MIN_WINDOW_HEIGHT)
 qt_app.processEvents()
 check(ctrl.contract_flow.form_body.mode == "tabs"
@@ -319,9 +323,15 @@ ctrl.window.resize(mq.BASE_WIDTH, mq.BASE_HEIGHT)
 qt_app.processEvents()
 check(ctrl.spec_flow.form_body.mode == "panes",
       "компоновка: возврат к базовому окну — панели")
+check(ctrl.spec_flow.form_body._fields.isVisible()
+      and ctrl.spec_flow.form_body._preview.isVisible(),
+      "компоновка: панели спецификации видимы после возврата из вкладок")
 ctrl.select_page("contract")
 check(ctrl.contract_flow.form_body.mode == "panes",
       "компоновка: договор после смены режимов — панели")
+check(ctrl.contract_flow.form_body._fields.isVisible()
+      and ctrl.contract_flow.form_body._preview.isVisible(),
+      "компоновка: панели договора видимы после повторной смены режимов")
 ctrl.select_page("spec")
 
 # ---------- 8. Выход: закрытие окна завершает цикл событий ----------

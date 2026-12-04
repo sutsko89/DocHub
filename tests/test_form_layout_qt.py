@@ -84,6 +84,57 @@ def test_mode_switch_preserves_widget_state(qapp):
     assert fields.parent() is body.panes and preview.parent() is body.panes
 
 
+def test_panes_return_shows_panel_widgets(qapp):
+    """Возврат «вкладки → панели» показывает обе колонки (04.12.2026).
+
+    Регрессия жалобы: страница, собранная в узком режиме (ширина 0 при
+    построении), открывалась широким окном без единого элемента формы —
+    removeTab прячет виджеты «явно», а layout.addWidget их не показывает.
+    """
+    body, fields, preview = _make_body(qapp)
+    body.show()  # isVisible осмыслен только у показанного контейнера
+    qapp.processEvents()
+    body.update_width(500)
+    assert body.mode == "tabs"
+    body.update_width(1000)
+    assert body.mode == "panes"
+    assert fields.isVisible(), "панель полей скрыта после возврата из вкладок"
+    assert preview.isVisible(), "панель предпросмотра скрыта после возврата"
+
+
+def test_tabs_show_current_tab_widget(qapp):
+    """Переход «панели → вкладки» показывает текущую вкладку."""
+    body, fields, preview = _make_body(qapp)
+    body.show()
+    qapp.processEvents()
+    body.update_width(1000)
+    body.update_width(500)
+    qapp.processEvents()
+    assert body.tabs.currentWidget() is fields
+    assert fields.isVisible()
+
+
+def test_panes_are_side_by_side_columns(qapp):
+    """«Две панели» — колонки рядом: поля слева, предпросмотр справа.
+
+    Регрессия 04.12.2026: panes_layout был QVBoxLayout — колонки
+    складывались в вертикальную стопку и поля сжимались в узкую полосу;
+    арифметика порога (320+560+16=896≤920) осмысленна только для
+    горизонтального размещения, до редизайна был QHBoxLayout.
+    """
+    body, fields, preview = _make_body(qapp)
+    body.update_width(1022)
+    body.resize(1022, 500)
+    body.show()
+    qapp.processEvents()
+    assert body.mode == "panes"
+    assert fields.isVisible() and preview.isVisible()
+    assert fields.x() < preview.x(), "колонки должны стоять рядом, не в стопку"
+    assert fields.width() >= FORM_FIELDS_MIN_WIDTH
+    assert preview.width() >= FORM_PREVIEW_MIN_WIDTH
+    assert fields.height() == preview.height(), "колонки одной высоты"
+
+
 def test_update_width_noop_inside_range(qapp):
     """Смена режима — только при переходе порога (внутри диапазона no-op)."""
     body, fields, preview = _make_body(qapp)
@@ -205,6 +256,43 @@ def test_spec_tabs_labels_and_threshold(qapp, appdata, monkeypatch):
         controller.window.resize(main_qt.BASE_WIDTH, main_qt.BASE_HEIGHT)
         qapp.processEvents()
         assert body.mode == "panes"
+    finally:
+        _teardown(controller)
+
+
+def test_contract_page_widgets_visible_at_base_window(qapp, appdata,
+                                                      monkeypatch):
+    """Жалоба 04.12.2026: базовое окно 1280 — форма договора видимая.
+
+    Маршрут пользователя: каркас собран при ширине 0 (режим «вкладки»),
+    первое открытие широкого окна переводит страницу в «панели».
+    Проверяется фактическая видимость колонок и поля ввода, а не только
+    выбранный режим. Контрагент посеян — показывается форма, а не пустое
+    состояние «Сначала добавьте контрагента».
+    """
+    monkeypatch.setattr(qt_dialogs, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(qt_dialogs, "alert", lambda *a, **k: None)
+    monkeypatch.setattr(qt_dialogs, "choice", lambda *a, **k: None)
+    controller = main_qt.AppController(qapp)
+    try:
+        from document_builder import F
+        from render_helpers import OOO_FIELDS
+        card = {k: v for k, v in OOO_FIELDS.items()
+                if k not in (F.NUMBER, F.DAY, F.MONTH)}
+        controller.store.add_counterparty("ooo", card)
+        for flow in (controller.spec_flow, controller.contract_flow,
+                     controller.additional_flow):
+            flow.refresh_parties()
+        controller.window.show()  # иначе страницы не получают Resize
+        controller.window.resize(main_qt.BASE_WIDTH, main_qt.BASE_HEIGHT)
+        controller.select_page("contract")
+        qapp.processEvents()
+        body = _page_form_body(controller, "contract")
+        assert body.mode == "panes"
+        assert body._fields.isVisible(), "колонка «Поля» не видима"
+        assert body._preview.isVisible(), "колонка «Предпросмотр» не видима"
+        assert controller.contract_flow.number_entry.isVisible(), \
+            "поле ввода не видимо — страница выглядит пустой"
     finally:
         _teardown(controller)
 

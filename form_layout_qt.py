@@ -24,7 +24,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent
-from PySide6.QtWidgets import QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QTabWidget, QVBoxLayout, QWidget
 
 import app_common
 
@@ -53,9 +53,12 @@ class FormBodyQt(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        # Панельный режим: поля (stretch 4) + предпросмотр (stretch 6).
+        # Панельный режим: поля (растяжение 4) рядом с предпросмотром
+        # (растяжение 6) — две колонки по горизонтали, как до редизайна
+        # (QHBoxLayout; QVBoxLayout складывал колонки в стопку, п. 4.3
+        # ТЗ и арифметика порога 320+560+16=896≤920 — только по ширине).
         self.panes = QWidget(self)
-        self.panes_layout = QVBoxLayout(self.panes)
+        self.panes_layout = QHBoxLayout(self.panes)
         self.panes_layout.setContentsMargins(0, 0, 0, 0)
         self.panes_layout.setSpacing(FORM_PANES_SPACING)
         layout.addWidget(self.panes)
@@ -115,6 +118,13 @@ class FormBodyQt(QWidget):
                 self.tabs.removeTab(0)
             self.panes_layout.addWidget(self._fields, 4)
             self.panes_layout.addWidget(self._preview, 6)
+            # removeTab прячет виджет «явно» (WA_WState_ExplicitShowHide), а
+            # layout.addWidget такой виджет автоматически не показывает:
+            # после возврата в панельный режим обе колонки оставались
+            # скрытыми — страница выглядела пустой (широкое окно после
+            # сборки в узком режиме, жалоба 04.12.2026). Показываем вручную.
+            self._fields.show()
+            self._preview.show()
             self.tabs.hide()
             self.panes.show()
 
